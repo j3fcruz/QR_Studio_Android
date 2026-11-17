@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Online build only: used solely by the manually initiated URL reputation check. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application>
+        <!--
+            Defence in depth, effect UNVERIFIED. Google's terms say ML Kit may send usage metrics to Google when it has network access.
+            A third-party project reports that ML Kit's metrics travel through google-datatransport and that removing these three components
+            stops the upload without affecting barcode detection. These names come from that report and from memory, were not checked against the
+            real merged manifest (no Gradle/AAR access), and removing them does NOT cover other ML Kit network paths
+            (Firebase installations / remote config, model or compatibility updates). Do not treat the online build as network-silent.
+        -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
+        <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:node="remove" />
+        <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:node="remove" />
+    </application>
+</manifest>
