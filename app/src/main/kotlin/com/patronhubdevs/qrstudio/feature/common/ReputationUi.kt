@@ -12,10 +12,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.patronhubdevs.qrstudio.domain.security.ReputationProvider
 import com.patronhubdevs.qrstudio.domain.security.ReputationResult
-import com.patronhubdevs.qrstudio.domain.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,7 +27,6 @@ sealed interface ReputationUiState {
 @Stable
 class ReputationController(
     private val provider: ReputationProvider,
-    private val settings: SettingsRepository,
     private val scope: CoroutineScope,
 ) {
     var state by mutableStateOf<ReputationUiState>(ReputationUiState.Idle)
@@ -49,18 +46,16 @@ class ReputationController(
         confirming = false
         state = ReputationUiState.Checking
         scope.launch {
-            val key = settings.settings.first().reputationApiKey
-            val result = if (key.isBlank()) ReputationResult.Unavailable("Add an API key in Settings first.")
-            else withContext(Dispatchers.IO) { provider.check(url, key) }
-            state = ReputationUiState.Done(result)
+            // Credentials live in QR Shield settings; the provider decides whether it is configured and allowed.
+            state = ReputationUiState.Done(withContext(Dispatchers.IO) { provider.check(url, "") })
         }
     }
 }
 
 @Composable
-fun rememberReputationController(provider: ReputationProvider, settings: SettingsRepository): ReputationController {
+fun rememberReputationController(provider: ReputationProvider): ReputationController {
     val scope = rememberCoroutineScope()
-    return remember(provider, settings) { ReputationController(provider, settings, scope) }
+    return remember(provider) { ReputationController(provider, scope) }
 }
 
 @Composable

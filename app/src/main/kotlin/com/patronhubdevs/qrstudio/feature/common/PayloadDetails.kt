@@ -29,19 +29,25 @@ import com.patronhubdevs.qrstudio.domain.payload.FieldKind
 import com.patronhubdevs.qrstudio.domain.payload.PayloadFactory
 import com.patronhubdevs.qrstudio.domain.payload.PayloadSpec
 import com.patronhubdevs.qrstudio.domain.payload.QrPayload
+import com.patronhubdevs.qrstudio.domain.privacy.SensitivityClassifier
 
 /** Human-readable view of a recognised payload. Secrets (Wi-Fi passwords) are masked until the user asks to see them. */
 @Composable
-fun PayloadDetails(payload: QrPayload, raw: String, modifier: Modifier = Modifier) {
+fun PayloadDetails(payload: QrPayload, raw: String, modifier: Modifier = Modifier, sensitive: Boolean = false) {
     var revealSecret by rememberSaveable(raw) { mutableStateOf(false) }
     var showRaw by rememberSaveable(raw) { mutableStateOf(false) }
+    // Secrets are masked on screen until the user asks to see them.
+    val shown: (String) -> String = { if (sensitive && !revealSecret) SensitivityClassifier.redact(it) else it }
     Column(modifier.fillMaxWidth().testTag("payload_details"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (sensitive && payload !is QrPayload.Wifi) {
+            TextButton(onClick = { revealSecret = !revealSecret }, modifier = Modifier.testTag("reveal_sensitive")) { Text(if (revealSecret) "Hide sensitive values" else "Show sensitive values") }
+        }
         when (payload) {
             is QrPayload.Malformed -> {
                 Text("This looks like a ${payload.claimedType.label} code, but it is not valid: ${payload.reason}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                SelectionContainer { Text(raw, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                SelectionContainer { Text(shown(raw), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
             }
-            is QrPayload.Text -> SelectionContainer { Text(payload.text, style = MaterialTheme.typography.bodyLarge) }
+            is QrPayload.Text -> SelectionContainer { Text(shown(payload.text), style = MaterialTheme.typography.bodyLarge) }
             else -> {
                 val values = PayloadFactory.fieldsOf(payload)
                 for (spec in PayloadSpec.fields(payload.type)) {
@@ -49,6 +55,7 @@ fun PayloadDetails(payload: QrPayload, raw: String, modifier: Modifier = Modifie
                     if (v.isBlank() || (spec.kind == FieldKind.BOOLEAN && v != "true")) continue
                     if (spec.kind == FieldKind.BOOLEAN) v = "Yes"
                     if (spec.kind == FieldKind.CHOICE) v = spec.options.firstOrNull { it.first == v }?.second ?: v
+                    if (payload is QrPayload.Url) v = shown(v)
                     Column {
                         Text(spec.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (spec.kind == FieldKind.PASSWORD) {
@@ -64,7 +71,7 @@ fun PayloadDetails(payload: QrPayload, raw: String, modifier: Modifier = Modifie
                     }
                 }
                 TextButton(onClick = { showRaw = !showRaw }) { Text(if (showRaw) "Hide raw content" else "Show raw content") }
-                if (showRaw) SelectionContainer { Text(raw, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("raw_content")) }
+                if (showRaw) SelectionContainer { Text(shown(raw), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("raw_content")) }
             }
         }
     }

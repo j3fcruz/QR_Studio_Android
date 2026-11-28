@@ -19,4 +19,5 @@ Apache License 2.0 full text: <https://www.apache.org/licenses/LICENSE-2.0>
 ## Not used
 
 No SECUSO code, name, logo, icon or artwork is used. The launcher icon (`app/src/main/res/drawable/ic_launcher_foreground.xml`) is original artwork for this project.
-Google Safe Browsing (online flavor only) is a network service used under its own terms and API key supplied by the user; no Google client library is bundled for it.
+Google Web Risk (online flavor only, opt-in) is a network service used under its own terms with a key or proxy supplied by the user; no Google client library is bundled for it.
+PhishTank (phishtank.com), operated by Cisco Talos Intelligence Group: its public list of verified phishing addresses can be downloaded or imported by the user (opt-in). Phishing data: PhishTank. Its current terms of use and attribution requirements were **not verified**; check them before distributing.

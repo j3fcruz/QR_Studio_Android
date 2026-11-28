@@ -13,6 +13,7 @@ import com.patronhubdevs.qrstudio.domain.payload.PayloadFactory
 import com.patronhubdevs.qrstudio.domain.payload.PayloadParser
 import com.patronhubdevs.qrstudio.domain.payload.PayloadType
 import com.patronhubdevs.qrstudio.domain.payload.QrPayload
+import com.patronhubdevs.qrstudio.domain.privacy.SensitivityClassifier
 import com.patronhubdevs.qrstudio.domain.scan.BarcodeFormat
 import com.patronhubdevs.qrstudio.domain.settings.SettingsRepository
 import com.patronhubdevs.qrstudio.export.LogoLoader
@@ -137,6 +138,7 @@ class CreateViewModel(
         viewModelScope.launch {
             val item = try { library.getItem(id) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
             if (item == null) { post("That item no longer exists."); return@launch }
+            if (item.unreadable) { post("This item is encrypted with a key that is not available on this device, so it cannot be opened."); return@launch }
             val payload = PayloadParser.parse(item.content)
             val decoded = if (item.kind == ItemKind.GENERATED) StyleCodec.decode(item.styleSpec) else null
             styleTouched = true
@@ -190,13 +192,16 @@ class CreateViewModel(
                 val existing = _state.value.editingItemId?.let { library.getItem(it) }?.takeIf { it.kind == ItemKind.GENERATED }
                 val now = clock()
                 val id = existing?.id ?: newId()
-                val title = existing?.takeIf { it.payloadType == payload.type }?.title ?: PayloadFactory.defaultTitle(payload)
+                val title = existing?.takeIf { it.payloadType == payload.type }?.title ?: SensitivityClassifier.safeTitle(design.text, payload)
                 library.upsert(
                     LibraryItem(id, ItemKind.GENERATED, design.text, BarcodeFormat.QR_CODE, payload.type, title, existing?.createdAt ?: now, now,
-                        existing?.favorite ?: false, existing?.folderId, StyleCodec.encode(design.style)),
+                        existing?.favorite ?: false, existing?.folderId, StyleCodec.encode(design.style),
+                        sensitive = SensitivityClassifier.classify(design.text, payload).isSensitive),
                 )
                 _state.update { it.copy(editingItemId = id, savedItemId = id, message = "Saved to your library.") }
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { post("It could not be saved. Please try again.") }
+            } catch (e: CancellationException) { throw e } catch (e: IllegalStateException) {
+                post("It could not be saved: this code contains sensitive content and encryption is unavailable on this device.")
+            } catch (e: Exception) { post("It could not be saved. Please try again.") }
         }
     }
 

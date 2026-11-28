@@ -6,6 +6,8 @@ import com.patronhubdevs.qrstudio.domain.library.ItemKind
 import com.patronhubdevs.qrstudio.domain.library.LibraryItem
 import com.patronhubdevs.qrstudio.domain.library.LibraryRepository
 import com.patronhubdevs.qrstudio.domain.payload.PayloadFactory
+import com.patronhubdevs.qrstudio.domain.privacy.Sensitivity
+import com.patronhubdevs.qrstudio.domain.privacy.SensitivityClassifier
 import com.patronhubdevs.qrstudio.domain.payload.PayloadParser
 import com.patronhubdevs.qrstudio.domain.payload.QrPayload
 import com.patronhubdevs.qrstudio.domain.scan.DetectedCode
@@ -32,7 +34,10 @@ interface GalleryDecoder {
 
 enum class ScanEvent { CODE_ACCEPTED }
 
-data class ScanResultUi(val code: DetectedCode, val payload: QrPayload, val itemId: String?)
+data class ScanResultUi(val code: DetectedCode, val payload: QrPayload, val itemId: String?, val sensitivity: Sensitivity = Sensitivity.NONE) {
+    /** Sensitive results are shown but NEVER saved automatically; saving them is an explicit, encrypted action. */
+    val sensitive: Boolean get() = sensitivity.isSensitive
+}
 
 data class ScanUiState(
     val mode: ScanMode = ScanMode.SINGLE,
@@ -84,35 +89,44 @@ class ScanViewModel(
 
     private fun accept(code: DetectedCode) {
         val payload = PayloadParser.parse(code.raw)
-        val id = if (appSettings.autoSaveScans) newId() else null
-        val ui = ScanResultUi(code, payload, id)
+        val ui = ScanResultUi(code, payload, itemId = null, sensitivity = SensitivityClassifier.classify(code.raw, payload))
         _state.update { s ->
             if (s.mode == ScanMode.SINGLE) s.copy(result = ui, scanningEnabled = false)
             else s.copy(recent = (listOf(ui) + s.recent).take(MAX_RECENT))
         }
         if (appSettings.vibrateOnScan) _events.tryEmit(ScanEvent.CODE_ACCEPTED)
-        if (id != null) persist(ui, id)
+        // Ordinary history keeps working through the setting; anything sensitive waits for the user's explicit "Save securely".
+        if (appSettings.autoSaveScans && !ui.sensitive) persist(ui)
     }
 
-    private fun persist(ui: ScanResultUi, id: String) {
+    /**
+     * Stores [target] and only then marks it as saved, so the UI never claims "Saved" for a write that failed.
+     * Sensitive items are encrypted by the repository; if encryption is unavailable the write fails and nothing is stored.
+     */
+    private fun persist(target: ScanResultUi) {
+        val id = newId()
         val now = clock()
-        val item = LibraryItem(id, ItemKind.SCANNED, ui.code.raw, ui.code.format, ui.payload.type, PayloadFactory.defaultTitle(ui.payload), now, now)
+        val item = LibraryItem(
+            id, ItemKind.SCANNED, target.code.raw, target.code.format, target.payload.type,
+            SensitivityClassifier.safeTitle(target.code.raw, target.payload), now, now, sensitive = target.sensitive,
+        )
         viewModelScope.launch {
-            try { library.upsert(item) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            try {
+                library.upsert(item)
+                val saved = target.copy(itemId = id)
+                _state.update { s -> s.copy(result = if (s.result === target) saved else s.result, recent = s.recent.map { if (it === target) saved else it }) }
+            } catch (e: CancellationException) { throw e } catch (e: IllegalStateException) {
+                post("This scan could not be saved: encryption is unavailable on this device, so it was not stored.")
+            } catch (e: Exception) {
                 post("This scan could not be saved to your library.")
             }
         }
     }
 
-    /** Explicit "Save" for scans that were not saved automatically. */
+    /** Explicit save, for scans that were not saved automatically (always the case for sensitive ones). */
     fun save(target: ScanResultUi) {
         if (target.itemId != null) return
-        val id = newId()
-        val saved = target.copy(itemId = id)
-        _state.update { s ->
-            s.copy(result = if (s.result == target) saved else s.result, recent = s.recent.map { if (it == target) saved else it })
-        }
-        persist(saved, id)
+        persist(target)
     }
 
     /** Opens a continuous-mode entry in the result sheet without pausing the camera. */

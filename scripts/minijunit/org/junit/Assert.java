@@ -23,6 +23,15 @@ public class Assert {
     public static void assertEquals(float e, float a, float delta) {
         if (Float.compare(e, a) != 0 && !(Math.abs(e - a) <= delta)) throw new AssertionError("expected:<" + e + "> but was:<" + a + ">");
     }
+    public static void assertNotEquals(String msg, Object u, Object a) { if (Objects.equals(u, a)) throw new AssertionError(m(msg) + "values should differ: " + a); }
+    @SuppressWarnings("unchecked")
+    public static <T extends Throwable> T assertThrows(String msg, Class<T> type, ThrowingRunnable r) {
+        try { r.run(); } catch (Throwable t) {
+            if (type.isInstance(t)) return (T) t;
+            throw new AssertionError(m(msg) + "expected " + type.getName() + " but got " + t, t);
+        }
+        throw new AssertionError(m(msg) + "expected " + type.getName() + " to be thrown");
+    }
     public static void assertNotEquals(Object u, Object a) { if (Objects.equals(u, a)) throw new AssertionError("values should differ: " + a); }
     public static void assertNull(Object o) { assertNull(null, o); }
     public static void assertNull(String msg, Object o) { if (o != null) throw new AssertionError(m(msg) + "expected null but was:<" + o + ">"); }
@@ -32,6 +41,7 @@ public class Assert {
     public static void assertNotSame(Object e, Object a) { if (e == a) throw new AssertionError("expected different instances"); }
     public static void assertArrayEquals(byte[] e, byte[] a) { if (!Arrays.equals(e, a)) throw new AssertionError("arrays differ"); }
     public static void assertArrayEquals(Object[] e, Object[] a) { if (!Arrays.deepEquals(e, a)) throw new AssertionError("arrays differ"); }
+    public static void assertArrayEquals(char[] e, char[] a) { if (!Arrays.equals(e, a)) throw new AssertionError("arrays differ"); }
     public static void assertArrayEquals(int[] e, int[] a) { if (!Arrays.equals(e, a)) throw new AssertionError("arrays differ"); }
     @SuppressWarnings("unchecked")
     public static <T extends Throwable> T assertThrows(Class<T> type, ThrowingRunnable r) {

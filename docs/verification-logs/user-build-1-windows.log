@@ -1,0 +1,10 @@
+Source: pasted by the project owner, Windows PowerShell 5.1, `./gradlew assembleDebug` (both flavors), real Gradle build with network access.
+Result: dependency resolution, AGP and KSP/Room processing got through; stripping of native libs ran; :app:compileOfflineDebugKotlin FAILED with 3 errors:
+
+e: .../feature/common/PayloadDetails.kt:37:109 Unresolved reference 'dp'.
+e: .../feature/library/LibraryScreen.kt:211:9 The API of this layout is experimental and is likely to change in the future.
+e: .../feature/scan/ScanScreen.kt:158:13 The API of this layout is experimental and is likely to change in the future.
+BUILD FAILED in 4m 12s (83 actionable tasks: 75 executed, 8 from cache)
+
+Fix applied (see VERIFICATION_REPORT.md, "Build iteration 1"): missing `dp` import; PayloadSheetContent.extraActions changed from `FlowRowScope.() -> Unit` to `() -> Unit`.
+Not yet rebuilt after the fix: a later compile pass may expose further errors.

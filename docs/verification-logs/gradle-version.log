@@ -1,0 +1,15 @@
+
+Welcome to Gradle 8.10.2!
+
+Here are the highlights of this release:
+ - Support for Java 23
+ - Faster configuration cache
+ - Better configuration cache reports
+
+For more details see https://docs.gradle.org/8.10.2/release-notes.html
+
+
+------------------------------------------------------------
+Gradle 8.10.2
+------------------------------------------------------------
+

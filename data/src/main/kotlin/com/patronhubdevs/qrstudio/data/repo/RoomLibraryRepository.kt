@@ -4,6 +4,9 @@ import androidx.room.withTransaction
 import com.patronhubdevs.qrstudio.data.db.AppDatabase
 import com.patronhubdevs.qrstudio.data.db.toDomain
 import com.patronhubdevs.qrstudio.data.db.toEntity
+import com.patronhubdevs.qrstudio.domain.crypto.ContentProtector
+import com.patronhubdevs.qrstudio.domain.crypto.ContentTokens
+import com.patronhubdevs.qrstudio.domain.crypto.UnavailableContentProtector
 import com.patronhubdevs.qrstudio.domain.library.BackupSnapshot
 import com.patronhubdevs.qrstudio.domain.library.Folder
 import com.patronhubdevs.qrstudio.domain.library.ItemKind
@@ -12,6 +15,7 @@ import com.patronhubdevs.qrstudio.domain.library.LibraryItem
 import com.patronhubdevs.qrstudio.domain.library.LibraryRepository
 import com.patronhubdevs.qrstudio.domain.library.RestoreMode
 import com.patronhubdevs.qrstudio.domain.library.RestoreSummary
+import com.patronhubdevs.qrstudio.domain.privacy.SensitivityClassifier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -20,6 +24,8 @@ class RoomLibraryRepository(
     private val db: AppDatabase,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    /** Encrypts sensitive items. The default refuses to store them at all (fail closed), so forgetting to wire a key can never cause plaintext storage. */
+    private val protector: ContentProtector = UnavailableContentProtector,
 ) : LibraryRepository {
     private val dao get() = db.libraryDao()
 
@@ -30,22 +36,23 @@ class RoomLibraryRepository(
             folderId = filter.folderId,
             category = filter.category?.name,
             pattern = likePattern(filter.query),
-        ).map { list -> list.map { it.toDomain() } }
+        ).map { list -> list.map { it.toDomain(protector) } }
 
     override fun observeFolders(): Flow<List<Folder>> = dao.observeFolders().map { l -> l.map { it.toDomain() } }
-    override fun observeItem(id: String): Flow<LibraryItem?> = dao.observeItem(id).map { it?.toDomain() }
-    override suspend fun getItem(id: String): LibraryItem? = dao.getItem(id)?.toDomain()
-    override suspend fun upsert(item: LibraryItem) = dao.upsertItem(item.toEntity())
+    override fun observeItem(id: String): Flow<LibraryItem?> = dao.observeItem(id).map { it?.toDomain(protector) }
+    override suspend fun getItem(id: String): LibraryItem? = dao.getItem(id)?.toDomain(protector)
+    override suspend fun upsert(item: LibraryItem) = dao.upsertItem(item.toEntity(protector))
     override suspend fun delete(id: String) = dao.deleteItem(id)
 
     override suspend fun duplicate(id: String): LibraryItem? {
-        val src = dao.getItem(id)?.toDomain() ?: return null
+        val src = dao.getItem(id)?.toDomain(protector) ?: return null
+        if (src.unreadable) return null // nothing meaningful to copy, and copying "" would look like data
         val now = clock()
         val copy = src.copy(
             id = newId(), title = if (src.title.startsWith("Copy of ")) src.title else "Copy of ${src.title}",
             createdAt = now, updatedAt = now, favorite = false,
         )
-        dao.upsertItem(copy.toEntity())
+        dao.upsertItem(copy.toEntity(protector))
         return copy
     }
 
@@ -73,7 +80,7 @@ class RoomLibraryRepository(
     override suspend fun clear(kind: ItemKind, keepFavorites: Boolean) = dao.deleteByKind(kind.name, keepFavorites)
 
     override suspend fun snapshot(): BackupSnapshot = db.withTransaction {
-        BackupSnapshot(dao.allFolders().map { it.toDomain() }, dao.allItems().map { it.toDomain() })
+        BackupSnapshot(dao.allFolders().map { it.toDomain() }, dao.allItems().map { it.toDomain(protector) }.filter { !it.unreadable })
     }
 
     override suspend fun restore(snapshot: BackupSnapshot, mode: RestoreMode): RestoreSummary = db.withTransaction {
@@ -92,8 +99,19 @@ class RoomLibraryRepository(
             // A backup can reference a folder that is not in it: file such items at the top level instead of failing.
             toInsert += if (item.folderId != null && item.folderId !in knownFolders) item.copy(folderId = null) else item
         }
-        dao.upsertItems(toInsert.map { it.toEntity() })
+        dao.upsertItems(toInsert.map { it.toEntity(protector) })
         RestoreSummary(itemsAdded = toInsert.size, itemsSkipped = skipped, foldersAdded = newFolders.size)
+    }
+
+    /** Encrypts rows that were stored as plaintext by an earlier version but classify as sensitive. Returns how many were secured. */
+    override suspend fun encryptLegacySensitive(): Int = db.withTransaction {
+        var n = 0
+        for (e in dao.allItems()) {
+            if (e.content.startsWith(ContentTokens.PREFIX) || !SensitivityClassifier.classify(e.content).isSensitive) continue
+            dao.upsertItem(e.copy(content = protector.protect(e.content, e.id)))
+            n++
+        }
+        n
     }
 
     private fun validFolderName(name: String): String {

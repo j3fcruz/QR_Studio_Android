@@ -1,6 +1,8 @@
 package com.patronhubdevs.qrstudio.feature
 
+import com.patronhubdevs.qrstudio.domain.library.BackupFileKind
 import com.patronhubdevs.qrstudio.domain.library.BackupOutcome
+import com.patronhubdevs.qrstudio.domain.library.RestoreSummary
 import com.patronhubdevs.qrstudio.domain.library.ItemKind
 import com.patronhubdevs.qrstudio.domain.library.LibraryItem
 import com.patronhubdevs.qrstudio.domain.library.RestoreMode
@@ -112,41 +114,85 @@ class SettingsViewModelTest {
 
     @Test fun defaultsAreOfflineAndPrivate() {
         val s = vm.state.value.settings
-        assertEquals("", s.reputationApiKey); assertEquals(ThemeMode.SYSTEM, s.theme); assertTrue(s.autoSaveScans)
+        assertEquals(ThemeMode.SYSTEM, s.theme); assertTrue(s.autoSaveScans)
     }
 
     @Test fun settersPersist() {
         vm.setTheme(ThemeMode.DARK); vm.setDynamicColor(false); vm.setAutoSaveScans(false); vm.setVibrate(false)
-        vm.setDefaultScanMode(ScanMode.CONTINUOUS); vm.setDefaultErrorCorrection(ErrorCorrectionLevel.Q); vm.setApiKey("  abc  ")
+        vm.setDefaultScanMode(ScanMode.CONTINUOUS); vm.setDefaultErrorCorrection(ErrorCorrectionLevel.Q)
         val s = vm.state.value.settings
         assertEquals(ThemeMode.DARK, s.theme); assertFalse(s.dynamicColor); assertFalse(s.autoSaveScans); assertFalse(s.vibrateOnScan)
-        assertEquals(ScanMode.CONTINUOUS, s.defaultScanMode); assertEquals(ErrorCorrectionLevel.Q, s.defaultErrorCorrection); assertEquals("abc", s.reputationApiKey)
+        assertEquals(ScanMode.CONTINUOUS, s.defaultScanMode); assertEquals(ErrorCorrectionLevel.Q, s.defaultErrorCorrection)
         assertEquals(s, settings.current)
     }
 
-    @Test fun exportBackup_reportsCountAndWarnsItIsUnencrypted() {
-        vm.exportBackup("content://dest")
-        assertEquals(listOf("content://dest"), backup.exports); assertTrue(vm.state.value.message!!.contains("3 items")); assertTrue(vm.state.value.message!!.contains("not encrypted"))
-        assertFalse(vm.state.value.busy)
+    @Test fun encryptedExport_sendsThePasswordOnce_andTellsTheUserToKeepIt() {
+        backup.exportResult = BackupOutcome.Exported(3, encrypted = true)
+        vm.prepareExport("a decent password".toCharArray()); vm.exportBackup("content://dest")
+        assertEquals(listOf("content://dest" to "a decent password"), backup.exports)
+        assertTrue(vm.state.value.message!!.startsWith("Encrypted backup saved (3 items)")); assertTrue(vm.state.value.message!!.contains("cannot be recovered")); assertFalse(vm.state.value.busy)
+        vm.exportBackup("content://again"); assertEquals("the password must not be reused for a later export", null, backup.exports.last().second)
+    }
+
+    @Test fun unencryptedExport_isLabelledAsNotProtected_andReportsLeftOutSensitiveItems() {
+        backup.exportResult = BackupOutcome.Exported(2, encrypted = false, excludedSensitive = 4)
+        vm.prepareExport(null); vm.exportBackup("content://dest")
+        assertEquals(listOf("content://dest" to null), backup.exports)
+        val m = vm.state.value.message!!
+        assertTrue(m.startsWith("UNENCRYPTED")); assertTrue(m.contains("not protected")); assertTrue(m.contains("4 sensitive items were left out"))
+        assertFalse("must never call a plain file secure", m.contains("secure", ignoreCase = true) || m.contains("safe", ignoreCase = true))
+    }
+
+    @Test fun exportPasswords_areZeroedWhenReplacedOrCancelled() {
+        val first = "first password here".toCharArray(); vm.prepareExport(first)
+        val second = "second password here".toCharArray(); vm.prepareExport(second)
+        assertTrue("replaced password must be wiped", first.all { it == '\u0000' })
+        vm.cancelExport(); assertTrue("cancelled password must be wiped", second.all { it == '\u0000' })
+        vm.exportBackup("content://dest"); assertEquals(null, backup.exports.single().second)
     }
 
     @Test fun exportFailure_isShownVerbatim() {
-        backup.exportResult = BackupOutcome.Failed("The selected location cannot be written to.")
-        vm.exportBackup("content://dest"); assertEquals("The selected location cannot be written to.", vm.state.value.message)
+        backup.exportResult = BackupOutcome.Failed("Use at least 10 characters.")
+        vm.prepareExport("short".toCharArray()); vm.exportBackup("content://dest"); assertEquals("Use at least 10 characters.", vm.state.value.message)
     }
 
     @Test fun restore_requiresAChosenFile_thenModeChoice() {
         vm.restore(RestoreMode.MERGE); assertTrue(backup.restores.isEmpty())
-        vm.chooseRestoreFile("content://src"); assertEquals("content://src", vm.state.value.pendingRestore)
+        vm.chooseRestoreFile("content://src"); assertEquals("content://src", vm.state.value.pendingRestore); assertFalse(vm.state.value.pendingRestoreEncrypted)
         vm.cancelRestore(); assertNull(vm.state.value.pendingRestore)
         vm.chooseRestoreFile("content://src"); vm.restore(RestoreMode.REPLACE)
-        assertEquals(listOf("content://src" to RestoreMode.REPLACE), backup.restores); assertNull(vm.state.value.pendingRestore)
+        assertEquals(listOf(Triple("content://src", RestoreMode.REPLACE, null as String?)), backup.restores); assertNull(vm.state.value.pendingRestore)
         assertTrue(vm.state.value.message!!.contains("Restored 2 items")); assertTrue(vm.state.value.message!!.contains("skipped 1"))
     }
 
-    @Test fun restoreRejection_isShown() {
+    @Test fun encryptedBackups_askForAPassword_andWrongPasswordsKeepTheFileSelected() {
+        backup.inspectResult = BackupFileKind.ENCRYPTED
+        vm.chooseRestoreFile("content://enc"); assertTrue(vm.state.value.pendingRestoreEncrypted)
+        backup.restoreResult = BackupOutcome.WrongPassphrase
+        vm.restore(RestoreMode.MERGE, "wrong password!!".toCharArray())
+        assertEquals("content://enc", vm.state.value.pendingRestore); assertTrue(vm.state.value.pendingRestoreEncrypted)
+        assertTrue(vm.state.value.message!!.contains("Wrong password, or the file was modified")); assertTrue(vm.state.value.message!!.contains("Nothing was changed"))
+        backup.restoreResult = BackupOutcome.Restored(RestoreSummary(5, 0, 0))
+        vm.restore(RestoreMode.MERGE, "right password!!!".toCharArray())
+        assertEquals(listOf("wrong password!!", "right password!!!"), backup.restores.map { it.third }); assertNull(vm.state.value.pendingRestore)
+        assertTrue(vm.state.value.message!!.contains("Restored 5 items"))
+    }
+
+    @Test fun missingPasswordIsRequested_notTreatedAsSuccess() {
+        backup.inspectResult = BackupFileKind.ENCRYPTED; vm.chooseRestoreFile("content://enc")
+        backup.restoreResult = BackupOutcome.PassphraseRequired; vm.restore(RestoreMode.MERGE)
+        assertTrue(vm.state.value.message!!.contains("password-protected")); assertEquals("content://enc", vm.state.value.pendingRestore)
+    }
+
+    @Test fun unreadableFiles_areRefusedBeforeAnyRestoreIsAttempted() {
+        backup.inspectResult = BackupFileKind.UNREADABLE; vm.chooseRestoreFile("content://junk")
+        assertNull(vm.state.value.pendingRestore); assertTrue(vm.state.value.message!!.contains("not a QR Studio backup")); assertTrue(backup.restores.isEmpty())
+    }
+
+    @Test fun restoreRejection_isShown_andClearsTheSelection() {
         backup.restoreResult = BackupOutcome.Failed("This is not a valid QR Studio backup.")
-        vm.chooseRestoreFile("content://src"); vm.restore(RestoreMode.MERGE); assertEquals("This is not a valid QR Studio backup.", vm.state.value.message)
+        vm.chooseRestoreFile("content://src"); vm.restore(RestoreMode.MERGE)
+        assertEquals("This is not a valid QR Studio backup.", vm.state.value.message); assertNull(vm.state.value.pendingRestore)
     }
 
     @Test fun clearScanHistory_canKeepFavorites_andLeavesCreatedCodes() {

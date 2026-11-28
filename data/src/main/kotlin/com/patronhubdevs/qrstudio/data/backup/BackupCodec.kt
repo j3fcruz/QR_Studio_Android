@@ -5,6 +5,7 @@ import com.patronhubdevs.qrstudio.domain.library.Folder
 import com.patronhubdevs.qrstudio.domain.library.ItemKind
 import com.patronhubdevs.qrstudio.domain.library.LibraryItem
 import com.patronhubdevs.qrstudio.domain.payload.PayloadType
+import com.patronhubdevs.qrstudio.domain.privacy.SensitivityClassifier
 import com.patronhubdevs.qrstudio.domain.scan.BarcodeFormat
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -31,7 +32,7 @@ internal data class BackupFolder(val id: String, val name: String, val createdAt
 internal data class BackupItem(
     val id: String, val kind: String, val content: String, val format: String = "UNKNOWN", val payloadType: String = "TEXT",
     val title: String = "", val createdAt: Long, val updatedAt: Long, val favorite: Boolean = false,
-    val folderId: String? = null, val styleSpec: String? = null,
+    val folderId: String? = null, val styleSpec: String? = null, val sensitive: Boolean = false,
 )
 
 sealed interface BackupDecodeResult {
@@ -63,7 +64,7 @@ object BackupCodec {
             exportedAt = exportedAt,
             folders = snapshot.folders.map { BackupFolder(it.id, it.name, it.createdAt) },
             items = snapshot.items.map {
-                BackupItem(it.id, it.kind.name, it.content, it.format.name, it.payloadType.name, it.title, it.createdAt, it.updatedAt, it.favorite, it.folderId, it.styleSpec)
+                BackupItem(it.id, it.kind.name, it.content, it.format.name, it.payloadType.name, it.title, it.createdAt, it.updatedAt, it.favorite, it.folderId, it.styleSpec, it.sensitive)
             },
         ),
     )
@@ -101,6 +102,8 @@ object BackupCodec {
                 payloadType = PayloadType.values().firstOrNull { it.name == i.payloadType } ?: PayloadType.TEXT,
                 title = i.title, createdAt = i.createdAt, updatedAt = i.updatedAt, favorite = i.favorite,
                 folderId = i.folderId?.takeIf { it in folderIds }, styleSpec = i.styleSpec,
+                // A file can claim "not sensitive" for content that is: never trust the flag, classify the content as well.
+                sensitive = i.sensitive || SensitivityClassifier.classify(i.content).isSensitive,
             )
         }
         return BackupDecodeResult.Ok(BackupSnapshot(folders, items))

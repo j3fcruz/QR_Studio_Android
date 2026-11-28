@@ -12,8 +12,13 @@ android {
         applicationId = "com.patronhubdevs.qrstudio"
         minSdk = 29 // MediaStore scoped storage + Photo Picker need no storage permission from here up
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 5
+        versionName = "0.4.1"
+        // Versions of the libraries bundled in the app, for Settings > About. Taken from the version catalog at build time, so they cannot be
+        // retyped wrongly; they are the versions DECLARED for the direct dependencies (a transitive upgrade could differ).
+        buildConfigField("String", "ZXING_VERSION", "\"${libs.versions.zxing.get()}\"")
+        buildConfigField("String", "MLKIT_BARCODE_VERSION", "\"${libs.versions.mlkitBarcode.get()}\"")
+        buildConfigField("String", "CAMERAX_VERSION", "\"${libs.versions.camerax.get()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -32,13 +37,29 @@ android {
             buildConfigField("boolean", "ONLINE_FEATURES", "true")
         }
     }
+    
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                providers.gradleProperty("RELEASE_STORE_FILE").get()
+            )
+            storePassword = providers.gradleProperty("RELEASE_STORE_PASSWORD").get()
+            keyAlias = providers.gradleProperty("RELEASE_KEY_ALIAS").get()
+            keyPassword = providers.gradleProperty("RELEASE_KEY_PASSWORD").get()
+        }
+    }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
+
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signing is intentionally NOT configured here: supply your own keystore via a local, uncommitted signingConfig.
+
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 
@@ -104,3 +125,4 @@ dependencies {
     androidTestImplementation(libs.androidx.lifecycle.runtime.testing)
     androidTestImplementation(libs.kotlinx.coroutines.test)
 }
+

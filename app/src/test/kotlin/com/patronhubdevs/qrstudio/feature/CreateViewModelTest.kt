@@ -190,6 +190,31 @@ class CreateViewModelTest {
         assertEquals(2, library.items.value.size); assertEquals(ItemKind.SCANNED, library.items.value.first { it.id == "s1" }.kind)
     }
 
+    @Test fun savingAWifiCodeWithAPassword_marksTheItemSensitive_butAnOrdinaryUrlIsNot() {
+        vm.selectType(PayloadType.WIFI); vm.setField(Fields.SSID, "Home"); vm.setField(Fields.PASSWORD, "longenough123"); vm.save()
+        val wifi = library.items.value.single()
+        assertTrue(wifi.sensitive); assertEquals("Wi-Fi: Home", wifi.title); assertFalse(wifi.title.contains("longenough123"))
+        fillUrl(); vm.save()
+        assertFalse(library.items.value.first { it.payloadType == PayloadType.URL }.sensitive)
+    }
+
+    @Test fun anOpenWifiNetwork_isNotSensitive() {
+        vm.selectType(PayloadType.WIFI); vm.setField(Fields.SSID, "Cafe"); vm.setField(Fields.SECURITY, "NONE"); vm.save()
+        assertFalse(library.items.value.single().sensitive)
+    }
+
+    @Test fun textThatContainsASecretLink_getsANeutralTitleAndIsMarkedSensitive() {
+        vm.selectType(PayloadType.TEXT); vm.setField(Fields.TEXT, "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP"); vm.save()
+        val item = library.items.value.single()
+        assertTrue(item.sensitive); assertEquals("One-time-password code", item.title); assertFalse(item.title.contains("JBSWY3DPEHPK3PXP"))
+    }
+
+    @Test fun anItemThatCannotBeDecrypted_isNotLoadedIntoTheForm() {
+        library.items.value = listOf(LibraryItem("u1", ItemKind.GENERATED, "", BarcodeFormat.QR_CODE, PayloadType.WIFI, "Old", 1, 1, sensitive = true, unreadable = true))
+        vm.loadItem("u1")
+        assertTrue(vm.state.value.message!!.contains("not available on this device")); assertNull(vm.state.value.editingItemId); assertTrue(vm.state.value.fields.isEmpty())
+    }
+
     @Test fun loadingAMalformedScan_fallsBackToPlainText() {
         library.items.value = listOf(LibraryItem("s2", ItemKind.SCANNED, "WIFI:T:WPA;P:x;;", BarcodeFormat.QR_CODE, PayloadType.WIFI, "bad", 1, 1))
         vm.loadItem("s2"); assertEquals(PayloadType.TEXT, vm.state.value.type); assertEquals("WIFI:T:WPA;P:x;;", vm.state.value.fields[Fields.TEXT])

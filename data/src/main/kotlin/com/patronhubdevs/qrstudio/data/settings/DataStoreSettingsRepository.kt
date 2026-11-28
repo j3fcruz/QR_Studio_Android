@@ -24,7 +24,6 @@ class DataStoreSettingsRepository(private val store: DataStore<Preferences>) : S
         val VIBRATE = booleanPreferencesKey("vibrate_on_scan")
         val SCAN_MODE = stringPreferencesKey("default_scan_mode")
         val EC = stringPreferencesKey("default_error_correction")
-        val API_KEY = stringPreferencesKey("reputation_api_key")
     }
 
     override val settings: Flow<AppSettings> = store.data
@@ -40,7 +39,6 @@ class DataStoreSettingsRepository(private val store: DataStore<Preferences>) : S
             prefs[Keys.VIBRATE] = next.vibrateOnScan
             prefs[Keys.SCAN_MODE] = next.defaultScanMode.name
             prefs[Keys.EC] = next.defaultErrorCorrection.name
-            prefs[Keys.API_KEY] = next.reputationApiKey
         }
     }
 
@@ -53,7 +51,6 @@ class DataStoreSettingsRepository(private val store: DataStore<Preferences>) : S
             vibrateOnScan = this[Keys.VIBRATE] ?: d.vibrateOnScan,
             defaultScanMode = ScanMode.values().firstOrNull { it.name == this[Keys.SCAN_MODE] } ?: d.defaultScanMode,
             defaultErrorCorrection = ErrorCorrectionLevel.values().firstOrNull { it.name == this[Keys.EC] } ?: d.defaultErrorCorrection,
-            reputationApiKey = this[Keys.API_KEY] ?: d.reputationApiKey,
         )
     }
 }

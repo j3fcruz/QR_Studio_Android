@@ -146,5 +146,64 @@ class ScanViewModelTest {
         vm.dismissResult(); assertNull(vm.state.value.result)
     }
 
+    private val otp = DetectedCode("otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example", BarcodeFormat.QR_CODE)
+    private val coin = DetectedCode("bitcoin:bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq?amount=0.1", BarcodeFormat.QR_CODE)
+    private val tokenLink = DetectedCode("https://api.example.com/cb?token=abc123secret", BarcodeFormat.QR_CODE)
+
+    @Test fun sensitiveScans_areShownButNeverSavedAutomatically_evenWithAutoSaveOn() {
+        assertTrue(vm.state.value.mode == ScanMode.SINGLE && kotlinx.coroutines.runBlocking { settings.settings.let { true } })
+        for (c in listOf(wifi, otp, coin, tokenLink)) {
+            now += 5_000; vm.dismissResult(); vm.onCodes(listOf(c))
+            val r = vm.state.value.result!!
+            assertTrue("${c.raw} should be sensitive", r.sensitive); assertNull("not saved", r.itemId)
+        }
+        assertTrue("nothing may be persisted without an explicit choice", library.items.value.isEmpty())
+    }
+
+    @Test fun ordinaryHistoryStillWorks_whileSensitiveScansAreHeldBack() {
+        vm.onCodes(listOf(url)); vm.dismissResult(); now += 5_000; vm.onCodes(listOf(otp))
+        assertEquals(listOf(url.raw), library.items.value.map { it.content }); assertFalse(library.items.value.single().sensitive)
+    }
+
+    @Test fun savingASensitiveScan_needsAnExplicitAction_andIsMarkedSensitiveWithASafeTitle() {
+        vm.onCodes(listOf(otp)); vm.save(vm.state.value.result!!)
+        val item = library.items.value.single()
+        assertTrue(item.sensitive); assertEquals("One-time-password code", item.title); assertEquals(otp.raw, item.content); assertEquals(ItemKind.SCANNED, item.kind)
+        assertEquals(item.id, vm.state.value.result!!.itemId)
+        for (secret in listOf("JBSWY3DPEHPK3PXP", "alice")) assertFalse("title must not leak $secret", item.title.contains(secret))
+        vm.save(vm.state.value.result!!); assertEquals("a second tap must not duplicate", 1, library.items.value.size)
+    }
+
+    @Test fun savingAWifiPasswordScan_isSensitive_andTitleHasNoPassword() {
+        vm.onCodes(listOf(wifi)); vm.save(vm.state.value.result!!)
+        val item = library.items.value.single()
+        assertTrue(item.sensitive); assertEquals("Wi-Fi: Net", item.title); assertFalse(item.title.contains("12345678"))
+    }
+
+    @Test fun continuousMode_neverPersistsSensitiveScans_butKeepsThemInMemoryForTheSession() {
+        vm.setMode(ScanMode.CONTINUOUS); vm.onCodes(listOf(url, otp, wifi))
+        assertEquals(3, vm.state.value.recent.size); assertEquals(listOf(url.raw), library.items.value.map { it.content })
+        val chip = vm.state.value.recent.first { it.sensitive }
+        vm.save(chip)
+        assertEquals(2, library.items.value.size); assertTrue(library.items.value.any { it.sensitive })
+        assertEquals(chip.code.raw, vm.state.value.recent.first { it.code == chip.code }.code.raw)
+    }
+
+    @Test fun galleryScansOfSensitiveCodes_followTheSameRule() {
+        gallery.result = listOf(otp); vm.scanGallery("content://x")
+        assertTrue(vm.state.value.result!!.sensitive); assertTrue(library.items.value.isEmpty())
+    }
+
+    @Test fun aFailedSensitiveSave_isNeverReportedAsSaved() {
+        vm.onCodes(listOf(otp)); library.failUpserts = true
+        vm.save(vm.state.value.result!!)
+        assertNull(vm.state.value.result!!.itemId); assertTrue(vm.state.value.message!!.contains("could not be saved")); assertTrue(library.items.value.isEmpty())
+    }
+
+    @Test fun autoSaveOffStillHoldsEverythingBack() {
+        kotlinx.coroutines.runBlocking { settings.update { it.copy(autoSaveScans = false) } }
+        vm.onCodes(listOf(url)); assertTrue(library.items.value.isEmpty())
+    }
+
     @Test fun cameraErrorsSurfaceAsMessages() { vm.onCameraError("Camera unavailable"); assertEquals("Camera unavailable", vm.state.value.message) }
 }

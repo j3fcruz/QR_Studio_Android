@@ -54,8 +54,9 @@ import com.patronhubdevs.qrstudio.domain.library.LibraryItem
 import com.patronhubdevs.qrstudio.domain.payload.PayloadParser
 import com.patronhubdevs.qrstudio.domain.payload.PayloadType
 import com.patronhubdevs.qrstudio.domain.security.ReputationProvider
-import com.patronhubdevs.qrstudio.domain.settings.SettingsRepository
+import com.patronhubdevs.qrstudio.feature.common.LocalShieldBridge
 import com.patronhubdevs.qrstudio.feature.common.PayloadSheetContent
+import com.patronhubdevs.qrstudio.feature.common.VerdictBadge
 import com.patronhubdevs.qrstudio.feature.common.rememberReputationController
 import com.patronhubdevs.qrstudio.ui.components.EmptyState
 import com.patronhubdevs.qrstudio.ui.components.ErrorState
@@ -84,10 +85,10 @@ class LibraryActions(
 )
 
 @Composable
-fun LibraryRoute(vm: LibraryViewModel, reputationProvider: ReputationProvider, settings: SettingsRepository, onEdit: (String) -> Unit) {
+fun LibraryRoute(vm: LibraryViewModel, reputationProvider: ReputationProvider, onEdit: (String) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val reputation = rememberReputationController(reputationProvider, settings)
+    val reputation = rememberReputationController(reputationProvider)
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); vm.consumeMessage() } }
     val actions = remember(vm) {
         LibraryActions(
@@ -174,9 +175,12 @@ private fun ItemRow(item: LibraryItem, actions: LibraryActions) {
     var rename by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val date = remember(item.createdAt) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(item.createdAt)) }
+    val bridge = LocalShieldBridge.current
+    val verdict = remember(item.id, item.content, bridge) { if (bridge != null && item.payloadType == PayloadType.URL && !item.unreadable) bridge.quickAssess(item.content).verdict else null }
     ListItem(
+        overlineContent = verdict?.let { v -> { VerdictBadge(v) } },
         headlineContent = { Text(item.title, maxLines = 1) },
-        supportingContent = { Text("${if (item.kind == ItemKind.GENERATED) "Created" else "Scanned"} · ${item.payloadType.label} · $date", maxLines = 1) },
+        supportingContent = { Text("${if (item.sensitive) "Encrypted · " else ""}${if (item.kind == ItemKind.GENERATED) "Created" else "Scanned"} · ${item.payloadType.label} · $date", maxLines = 1) },
         leadingContent = { Icon(item.payloadType.icon(), contentDescription = item.payloadType.label) },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -208,7 +212,18 @@ private fun DetailSheet(item: LibraryItem, folders: List<Folder>, reputation: co
     var confirmDelete by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text(item.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp).testTag("detail_title"))
-        PayloadSheetContent(payload, item.content, item.format.label, reputation, extraActions = {
+        if (item.unreadable) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "This item is encrypted with a key that is not available on this device (for example after a restore, a new phone or a reinstall), or it was modified. It cannot be opened, but you can still rename, move or delete it.",
+                    modifier = Modifier.testTag("unreadable_note"), style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedButton(onClick = { rename = true }) { Text("Rename") }
+                OutlinedButton(onClick = { move = true }) { Text("Move to folder") }
+                OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.testTag("unreadable_delete")) { Text("Delete") }
+            }
+        }
+        else PayloadSheetContent(payload, item.content, item.format.label, reputation, sensitive = item.sensitive, sensitiveNote = if (item.sensitive) "Stored encrypted on this device (Android Keystore)." else null, extraActions = {
             OutlinedButton(onClick = { actions.onToggleFavorite(item) }) { Text(if (item.favorite) "Unfavorite" else "Favorite") }
             OutlinedButton(onClick = { actions.onEdit(item.id) }) { Text(if (item.kind == ItemKind.GENERATED) "Edit" else "Create QR from this") }
             OutlinedButton(onClick = { rename = true }) { Text("Rename") }

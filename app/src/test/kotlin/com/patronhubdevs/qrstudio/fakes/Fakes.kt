@@ -1,5 +1,6 @@
 package com.patronhubdevs.qrstudio.fakes
 
+import com.patronhubdevs.qrstudio.domain.library.BackupFileKind
 import com.patronhubdevs.qrstudio.domain.library.BackupOutcome
 import com.patronhubdevs.qrstudio.domain.library.BackupService
 import com.patronhubdevs.qrstudio.domain.library.BackupSnapshot
@@ -82,6 +83,7 @@ class FakeLibraryRepository : LibraryRepository {
         items.value = items.value.filter { !(it.kind == kind && (!keepFavorites || !it.favorite)) }
     }
 
+    override suspend fun encryptLegacySensitive(): Int = 0
     override suspend fun snapshot() = BackupSnapshot(folders.value, items.value)
     override suspend fun restore(snapshot: BackupSnapshot, mode: RestoreMode) = RestoreSummary(0, 0, 0)
 }
@@ -114,8 +116,11 @@ class FakeLogoLoader(var returnNull: Boolean = false) : LogoLoader {
 class FakeBackupService : BackupService {
     var exportResult: BackupOutcome = BackupOutcome.Exported(3)
     var restoreResult: BackupOutcome = BackupOutcome.Restored(RestoreSummary(2, 1, 1))
-    val exports = ArrayList<String>()
-    val restores = ArrayList<Pair<String, RestoreMode>>()
-    override suspend fun export(destination: String): BackupOutcome { exports += destination; return exportResult }
-    override suspend fun restore(source: String, mode: RestoreMode): BackupOutcome { restores += source to mode; return restoreResult }
+    var inspectResult: BackupFileKind = BackupFileKind.PLAIN
+    /** destination to the password that was supplied (null = unencrypted export). */
+    val exports = ArrayList<Pair<String, String?>>()
+    val restores = ArrayList<Triple<String, RestoreMode, String?>>()
+    override suspend fun export(destination: String, passphrase: CharArray?): BackupOutcome { exports += destination to passphrase?.concatToString(); return exportResult }
+    override suspend fun inspect(source: String): BackupFileKind = inspectResult
+    override suspend fun restore(source: String, mode: RestoreMode, passphrase: CharArray?): BackupOutcome { restores += Triple(source, mode, passphrase?.concatToString()); return restoreResult }
 }

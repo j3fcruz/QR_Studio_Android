@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- Online build only: used solely by the manually initiated URL reputation check. -->
+    <!-- Online build only: used only by QR Shield: the optional Web Risk check (after consent) and the PhishTank list download. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application>

@@ -153,28 +153,41 @@ class ComposeScreensTest {
         rule.onNodeWithTag("library_search").performTextInput("x"); assertTrue(log.any { it.startsWith("query:") })
     }
 
-    private fun settingsActions() = SettingsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    private fun settingsActions() = SettingsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 
-    @Test fun settings_offlineBuildShowsNoApiKeyField_onlineBuildDoes() {
+    @Test fun settings_privacyTextMatchesTheBuild_andNoKeyFieldsLiveHere() {
         var online by androidx.compose.runtime.mutableStateOf(false)
         rule.setContent { MaterialTheme { SettingsContent(SettingsUiState(AppSettings()), online, settingsActions()) } }
-        rule.onNodeWithText("no network permission at all", substring = true).assertExists(); rule.onAllNodesWithText("Safe Browsing API key", substring = true).assertCountEquals(0)
-        online = true; rule.waitForIdle(); rule.onNodeWithTag("api_key").assertExists()
+        rule.onNodeWithText("no network permission at all", substring = true).assertExists(); rule.onAllNodesWithTag("api_key").assertCountEquals(0)
+        online = true; rule.waitForIdle(); rule.onNodeWithText("configured in the Shield tab", substring = true).assertExists(); rule.onAllNodesWithTag("api_key").assertCountEquals(0)
     }
 
     @Test fun settings_restoreAsksForModeBeforeAnythingHappens() {
         val modes = ArrayList<String>()
-        val actions = SettingsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { modes += it.name }, { modes += "cancel" })
+        val actions = SettingsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, { mode, _ -> modes += mode.name }, { modes += "cancel" })
         rule.setContent { MaterialTheme { SettingsContent(SettingsUiState(AppSettings(), pendingRestore = "content://x"), false, actions) } }
         rule.onNodeWithText("Restore backup").assertExists(); rule.onNodeWithTag("restore_merge").performClick()
         assertEquals(listOf("MERGE"), modes)
     }
 
-    @Test fun bottomBar_hasFourDestinations_andReportsSelection() {
+    @Test fun bottomBar_hasFiveDestinations_andReportsSelection() {
+        assertEquals(5, TopLevel.values().size); assertTrue(TopLevel.values().any { it == TopLevel.SHIELD })
         var picked: TopLevel? = null
         rule.setContent { MaterialTheme { AppBottomBar(TopLevel.SCAN, { picked = it }) } }
         for (t in TopLevel.values()) rule.onNodeWithTag("tab_${t.route}").assertExists()
         rule.onNodeWithTag("tab_library").performClick(); assertEquals(TopLevel.LIBRARY, picked)
         assertEquals(listOf("Scan", "Create", "Library", "Settings"), TopLevel.values().map { it.label })
+    }
+
+    @Test fun sensitiveDetails_areMaskedUntilTheUserAsks() {
+        val raw = "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example"
+        val payload = com.patronhubdevs.qrstudio.domain.payload.PayloadParser.parse(raw)
+        rule.setContent { MaterialTheme { com.patronhubdevs.qrstudio.feature.common.PayloadDetails(payload, raw, sensitive = true) } }
+        rule.onAllNodesWithText("JBSWY3DPEHPK3PXP", substring = true).assertCountEquals(0)
+        rule.onNodeWithText("••••", substring = true).assertExists()
+        rule.onNodeWithTag("reveal_sensitive").performClick()
+        rule.onNodeWithText("JBSWY3DPEHPK3PXP", substring = true).assertExists()
+        rule.onNodeWithText("Hide sensitive values").performClick()
+        rule.onAllNodesWithText("JBSWY3DPEHPK3PXP", substring = true).assertCountEquals(0)
     }
 }

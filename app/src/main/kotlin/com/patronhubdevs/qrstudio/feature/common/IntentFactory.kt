@@ -8,6 +8,7 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.widget.Toast
+import com.patronhubdevs.qrstudio.domain.about.SafeLinks
 import com.patronhubdevs.qrstudio.domain.payload.PayloadEncoder
 import com.patronhubdevs.qrstudio.domain.payload.QrPayload
 import java.time.LocalDate
@@ -17,6 +18,13 @@ import java.util.Locale
 
 /** Builds the system intent for an action. Calls like dial/compose only OPEN the relevant app; they never send or call. */
 object IntentFactory {
+    /**
+     * Opens one of the fixed PatronHubDevs addresses in the device's default browser (no WebView, no chooser).
+     * Anything that is not a plain HTTPS address on the publisher's domain is refused (returns null).
+     */
+    fun viewHttps(url: String): Intent? =
+        if (SafeLinks.isSafeHttps(url)) Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE) else null
+
     fun create(kind: ActionKind, p: QrPayload): Intent? = when {
         kind == ActionKind.OPEN_LINK && p is QrPayload.Url ->
             Intent(Intent.ACTION_VIEW, Uri.parse(PayloadEncoder.normalizeUrl(p.url))).addCategory(Intent.CATEGORY_BROWSABLE)

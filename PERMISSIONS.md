@@ -7,7 +7,7 @@ and `ManifestPermissionsTest` (inspects the merged, installed manifest; **writte
 |---|---|---|---|
 | `android.permission.CAMERA` | both | Read codes live | Declared, but requested at runtime only after the user taps "Enable camera". Handles first request, denial with rationale, and permanent denial (offers app settings). The app works without it: gallery scanning, creating, library and settings stay available. |
 | `uses-feature camera`, `camera.autofocus` | both | Store filtering | `required="false"`, so camera-less devices can still install. |
-| `android.permission.INTERNET` | **online only** | Optional reputation check | Absent from the offline flavor: `tools:node="remove"` in `app/src/offline/AndroidManifest.xml` strips it (and `ACCESS_NETWORK_STATE`) even if a library adds them. Used only after explicit user confirmation. |
+| `android.permission.INTERNET` | **online only** | QR Shield's optional Web Risk check and threat-list download (both opt-in) | Absent from the offline flavor: `tools:node="remove"` in `app/src/offline/AndroidManifest.xml` strips it (and `ACCESS_NETWORK_STATE`) even if a library adds them. Used only after explicit user confirmation. |
 | `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | both | Added by AndroidX at merge time | An internal signature-level permission, not a user-facing one. Allowed explicitly in the test. |
 
 ## Deliberately not requested
@@ -17,6 +17,10 @@ and `ManifestPermissionsTest` (inspects the merged, installed manifest; **writte
 - **`VIBRATE`**: haptic feedback uses Compose's `HapticFeedback`, which needs no permission.
 - Location, contacts, calendar, microphone, notifications, accounts: not used. "Add contact" / "Add to calendar" / "Open dialer" / "Compose SMS/email" only
   *launch the relevant app* with prefilled data; the app itself never reads or writes those stores and never calls or sends.
+
+## Encryption and permissions
+
+The Android Keystore and `javax.crypto` need no permission, and the privacy remediation added none (checked statically and by `ManifestPermissionsTest`, which still has to run on a device).
 
 ## ML Kit and the manifest
 

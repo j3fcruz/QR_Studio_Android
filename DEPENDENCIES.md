@@ -24,6 +24,16 @@ Newer stable releases exist for several libraries (for example CameraX is at 1.6
 | Room / DataStore / core-ktx | 2.6.1 / 1.1.1 / 1.15.0 | unverified |
 | JUnit 4 and AndroidX Test | 4.13.2 and others | unverified (a local stand-in was used) |
 
+## Gradle integrity (SUP-01)
+
+| Control | Status |
+|---|---|
+| Wrapper distribution checksum | **Pinned**: `distributionSha256Sum=31c55713…4c26` in `gradle/wrapper/gradle-wrapper.properties`. Provenance: SHA-256 of `gradle-8.10.2-bin.zip` downloaded from the gradle-distributions GitHub release and computed locally; it equals the value I remember as published, but the official `.sha256` file could not be fetched (services.gradle.org unreachable; no copy on GitHub). `scripts/gradle-integrity.*` fetches and compares it on your machine. If Gradle refuses the download, the pin is wrong: do not bypass it, compare against https://gradle.org/release-checksums/ |
+| Wrapper JAR | sha256 `2db75c40…8046` recorded; **not compared** with Gradle's published list (UNVERIFIED) |
+| Dependency locking | **Enabled** in `build.gradle.kts` (`lockAllConfigurations()`); **lock files not yet generated** (BLOCKED: needs resolution). Run `scripts/gradle-integrity.sh` / `.ps1` |
+| Dependency verification metadata | **Not generated** (BLOCKED). Committing an empty file would break the build, so none is shipped; the script creates it with `--write-verification-metadata sha256`. It records what your machine downloaded (trust on first use), so review it and spot-check key artifacts against the publishers' checksums |
+| Versions vs. resolved artifacts | The only real resolution so far was your Windows build, which resolved the `offlineDebug` compile classpath; no resolved-version report was captured. Run `./gradlew :app:dependencies` and keep the output |
+
 ## Compatibility assumptions (from recollection, unchecked)
 
 - AGP 8.7.x requires Gradle 8.9 or newer, and supports `compileSdk 35`.
@@ -42,8 +52,7 @@ and bump Kotlin/KSP/Compose-plugin together.
 
 ## Network-service assumption
 
-The online flavor's Safe Browsing request/response shape (`v4/threatMatches:find`) is from memory of the public documentation; the service's current
-availability, terms and any v5 replacement were not checked. It is covered only by unit tests of the codec against that assumed shape.
+QR Shield adds **no new library dependency**: it uses the JDK (`java.net`, `java.util.zip`, `java.security`) and the existing coroutines. Its Web Risk request/response shape was checked against Google's Web Risk Lookup API documentation; the PhishTank list format and limits against PhishTank's developer pages (see `docs/verification-logs/research-notes.md`). Both are exercised only by mocks and local test servers here, never the live services.
 
 ## Tools used only for local verification (not shipped)
 

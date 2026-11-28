@@ -152,6 +152,8 @@ for d in res.iterdir():
     if d.is_dir():
         kind = d.name.split("-")[0]
         for f in d.iterdir():
+            if f.suffix in (".png", ".webp", ".jpg"):  # raster resources (e.g. adaptive-icon layers in mipmap-*dpi)
+                available.add((kind, f.stem))
             if f.suffix == ".xml":
                 available.add((kind, f.stem))
                 if kind == "values":
@@ -167,7 +169,7 @@ for f in list(res.rglob("*.xml")) + [main_m]: check_refs(f)
 # 7. flavor symmetry
 fo = ROOT / "app/src/offline/kotlin/com/patronhubdevs/qrstudio/reputation/ReputationModule.kt"; fn = ROOT / "app/src/online/kotlin/com/patronhubdevs/qrstudio/reputation/ReputationModule.kt"
 for f in (fo, fn):
-    if not f.exists() or "fun provider(): ReputationProvider" not in f.read_text(): err(f"{f.relative_to(ROOT)} missing or lacks provider()")
+    if not f.exists() or "fun provider(" not in f.read_text(): err(f"{f.relative_to(ROOT)} missing or lacks provider()")
 if any("ReputationModule" in d["types"] for p, d in info.items() if d["sset"] == "main"): err("ReputationModule must not exist in main (it is flavor-specific)")
 if "NoReputationProvider" in (fn.read_text() if fn.exists() else ""): err("online flavor must not use NoReputationProvider")
 if "okhttp" in toml.lower() or "retrofit" in toml.lower(): err("unexpected networking library in the catalog")
@@ -185,14 +187,19 @@ for p, d in info.items():
 for p, d in info.items():
     if (p.name.endswith("ViewModel.kt") or d["mod"] in ("domain", "qr")) and re.search(r"android\.content\.Intent|startActivity|IntentFactory", d["text"]):
         err(f"{p.relative_to(ROOT)}: intents/launching referenced from a ViewModel or pure module")
-# (c) the link-open path goes through the confirmation rule
+# (c) EVERY scanned link goes through permission + warning before it can open
 sheet = (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/feature/common/PayloadSheet.kt").read_text()
-if "PayloadActions.needsConfirmation(inspection)" not in sheet or "confirmOpen" not in sheet: err("PayloadSheet no longer routes flagged links through the confirmation dialog")
+flow = (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/feature/common/OpenLinkFlow.kt").read_text()
+if "LinkOpenPolicy.requiresPermission(action.kind)) openFlow = true" not in sheet or "OpenLinkFlow(" not in sheet: err("PayloadSheet must route every link through OpenLinkFlow")
+if re.search(r"IntentFactory\.launch", sheet) is None or sheet.count("IntentFactory.launch") != 2: err("PayloadSheet may launch only from the reviewed non-link action and the OpenLinkFlow onOpen")
+if "OpenStage.ASK" not in flow or "OpenStage.WARN" not in flow or "stage = OpenStage.WARN" not in flow: err("OpenLinkFlow must keep its permission step before the warning step")
+if flow.count("onOpen()") != 0 and not re.search(r"dismissButton = \{\s*if \(w\.openAllowed\) TextButton\(onClick = onOpen", flow): err("only the warning step's explicit button may call onOpen")
+if "onClick = onOpen" in flow.split("OpenStage.ASK ->")[1].split("OpenStage.WARN ->")[0]: err("the permission step must not open the link")
 # (d) network classes only in the online flavor source set (and only the reviewed provider); pure/data modules have none
 NET = re.compile(r"HttpURLConnection|URLConnection|java\.net\.(URL|Socket|URI|Http)\b|okhttp|ServerSocket|openConnection")
 for p, d in info.items():
-    if NET.search(STRIP.sub(" ", d["text"])) and not (d["mod"] == "app" and d["sset"] == "online"): err(f"{p.relative_to(ROOT)}: network API outside the online flavor")
-# (e) Safe Browsing is invoked only after explicit confirmation: the only caller of provider.check is ReputationController.confirmAndCheck
+    if NET.search(STRIP.sub(" ", d["text"])) and not (d["mod"] == "app" and d["sset"] == "online") and d["mod"] != "backend": err(f"{p.relative_to(ROOT)}: network API outside the online flavor")
+# (e) the online check is invoked only after explicit confirmation: the only caller of provider.check is ReputationController.confirmAndCheck
 callers = [p.name for p, d in info.items() if re.search(r"\bprovider\.check\(", d["text"])]
 if callers != ["ReputationUi.kt"]: err(f"provider.check must be called only from ReputationUi.kt, found {callers}")
 rep = (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/feature/common/ReputationUi.kt").read_text()
@@ -206,6 +213,102 @@ if "TransportBackendDiscovery" not in on_m.read_text(): err("online manifest los
 if re.search(r"SafeLog\.\w+\([^)]*\b(raw|\.text|payload\.)", "\n".join(d["text"] for p, d in info.items() if p.name != "SafeLog.kt")): 
     for p, d in info.items():
         if p.name != "SafeLog.kt" and re.search(r"SafeLog\.\w+\([^)]*\b(raw|\.text|payload\.)", d["text"]): err(f"{p.relative_to(ROOT)}: SafeLog call may include payload text")
+
+# 7c. Phase-2.1 privacy/crypto source checks
+CRYPTO_OK = {"ContentProtector.kt", "BackupCrypto.kt", "AndroidKeystoreKeyProvider.kt"}
+HASH_OK = {"UrlNormalizer.kt", "ThreatFeed.kt", "DomainBlocklistModel.kt", "DomainBlocklistFile.kt"}  # SHA-256 for lookup keys and file-integrity checksums only (not encryption); nothing else from the crypto APIs may appear in them
+for p, d in info.items():
+    code = STRIP.sub(" ", d["text"])
+    if d["sset"] in ("main", "online", "offline"):
+        if re.search(r"javax\.crypto|java\.security\.(MessageDigest|KeyStore|SecureRandom)|android\.security\.keystore", code) and p.name not in CRYPTO_OK and not (p.name in HASH_OK and not re.search(r"javax\.crypto|KeyStore|SecureRandom|android\.security", code)):
+            err(f"{p.relative_to(ROOT)}: cryptographic API used outside the reviewed crypto files {sorted(CRYPTO_OK)}")
+        if re.search(r"AES/(ECB|CBC)|/ECB/|\"DES\"|DESede|RC4|\"MD5\"|\"SHA-?1\"|\"AES\"\s*\)\s*$", code) and "SecretKeySpec(bytes, \"AES\")" not in code:
+            err(f"{p.relative_to(ROOT)}: weak or unauthenticated crypto primitive")
+        if re.search(r"java\.util\.Random|Math\.random\(", code): err(f"{p.relative_to(ROOT)}: non-cryptographic randomness in production code")
+repo_src = (ROOT / "data/src/main/kotlin/com/patronhubdevs/qrstudio/data/repo/RoomLibraryRepository.kt").read_text()
+if "protector: ContentProtector = UnavailableContentProtector" not in repo_src: err("RoomLibraryRepository must default to the fail-closed UnavailableContentProtector")
+if repo_src.count(".toEntity(protector)") < 3: err("every item write path in RoomLibraryRepository must go through toEntity(protector)")
+mappers = (ROOT / "data/src/main/kotlin/com/patronhubdevs/qrstudio/data/db/Mappers.kt").read_text()
+if "SensitivityClassifier.classify(content).isSensitive" not in mappers or "protector.protect(content, id)" not in mappers: err("Mappers must classify content and encrypt with the row id as AAD")
+dm = (ROOT / "data/src/main/kotlin/com/patronhubdevs/qrstudio/data/DataModule.kt").read_text()
+if "AndroidKeystoreKeyProvider" not in dm or "protector = protector" not in dm: err("DataModule must wire the Keystore-backed protector into the library repository")
+scanvm = (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/feature/scan/ScanViewModel.kt").read_text()
+if "autoSaveScans && !ui.sensitive" not in scanvm: err("ScanViewModel must never auto-save sensitive scans")
+bm = (ROOT / "data/src/main/kotlin/com/patronhubdevs/qrstudio/data/backup/BackupManager.kt").read_text()
+if not (bm.index("BackupCodec.decode") < bm.index("library.restore")): err("backup must be decoded and validated before the database is touched")
+if "!it.sensitive" not in bm or "passphrase?.fill" not in bm: err("unencrypted export must exclude sensitive items and passwords must be wiped")
+# plaintext-storage wording: nothing may call plain/unencrypted data secure or safe
+for p, d in info.items():
+    if d["sset"] == "main":
+        for m in re.finditer(r'"([^"\n]*(unencrypted|plain|NOT protected)[^"\n]*)"', d["text"], re.I):
+            if re.search(r"\b(secure|safe|protected)\b", m.group(1), re.I) and not re.search(r"not (protected|secure|safe)|NOT protected|not encrypted|isn't|never", m.group(1), re.I):
+                err(f"{p.relative_to(ROOT)}: wording may describe plaintext as protected: {m.group(1)[:70]}")
+# Room schema unchanged by the privacy work: version stays 1 and no entity gained a column
+ent = (ROOT / "data/src/main/kotlin/com/patronhubdevs/qrstudio/data/db/Entities.kt").read_text()
+if "const val VERSION = 1" not in (ROOT / "data/src/main/kotlin/com/patronhubdevs/qrstudio/data/db/AppDatabase.kt").read_text(): err("Room VERSION changed: a Migration, a schema JSON and a migration test are required")
+if len(re.findall(r"\bval \w+:", ent)) != 14: err("Room entities changed (expected 14 columns across both entities): add a Migration, commit the schema and test it")
+
+# 7d. Official About Signature (standard v1.1) and release versioning
+gradle_app = (ROOT / "app/build.gradle.kts").read_text()
+vn = re.search(r'versionName = "([^"]+)"', gradle_app); vc = re.search(r"versionCode = (\d+)", gradle_app)
+if not vn or not vc or int(vc.group(1)) < 1: err("app/build.gradle.kts must define versionName and a positive versionCode")
+else:
+    changelog = (ROOT / "domain/src/main/kotlin/com/patronhubdevs/qrstudio/domain/about/Changelog.kt").read_text()
+    if f'version = "{vn.group(1)}"' not in changelog: err(f"Changelog.kt has no entry for versionName {vn.group(1)} (the About screen would show no release notes)")
+    for p, d in info.items():
+        if d["sset"] in ("main", "online", "offline") and p.name != "Changelog.kt" and f'"{vn.group(1)}"' in d["text"]: err(f"{p.relative_to(ROOT)}: hard-coded version string; read it from BuildConfig")
+ident = (ROOT / "domain/src/main/kotlin/com/patronhubdevs/qrstudio/domain/about/Identity.kt").read_text()
+for must in ('const val NAME = "PatronHubDevs IT Services"', 'const val WEBSITE = "https://patronhubdevs.com"', 'const val WEBSITE = "https://qr-studio.patronhubdevs.com"',
+             'const val WEBSITE_LABEL = "Official Website"', 'const val WEBSITE_LABEL = "Official Product Website"'):
+    if must not in ident: err(f"Identity.kt lost a mandated value: {must}")
+ALLOWED_HOSTS = {"patronhubdevs.com", "qr-studio.patronhubdevs.com"}
+for p, d in info.items():
+    if d["sset"] in ("main", "online", "offline"):
+        code = STRIP.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", d["text"])
+        for m in re.finditer(r'https?://([A-Za-z0-9.-]*patronhubdevs\.com)', code):
+            if m.group(1).lower() not in ALLOWED_HOSTS or m.group(0).startswith("http://"): err(f"{p.relative_to(ROOT)}: unexpected or non-HTTPS PatronHubDevs address {m.group(0)}")
+        if re.search(r"©\s*20\d\d", code): err(f"{p.relative_to(ROOT)}: hard-coded copyright year")
+        if re.search(r"WebView", code): err(f"{p.relative_to(ROOT)}: WebView is not allowed (links open in the default browser)")
+about_ui = (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/feature/about/AboutScreen.kt").read_text()
+for src in ("BuildConfig.VERSION_NAME", "BuildConfig.VERSION_CODE", "BuildConfig.BUILD_TYPE", "Build.VERSION.RELEASE", "context.packageName", "Year.now()", "IntentFactory.viewHttps"):
+    if src not in about_ui: err(f"AboutScreen must read from {src}")
+if "NavRoutes.ABOUT" not in (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/ui/nav/AppNavigation.kt").read_text() or "open_about" not in (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/feature/settings/SettingsScreen.kt").read_text(): err("About must be reachable from Settings")
+for must in ("ZXING_VERSION", "MLKIT_BARCODE_VERSION", "CAMERAX_VERSION"):
+    if must not in gradle_app: err(f"app/build.gradle.kts must generate BuildConfig.{must} from the version catalog")
+pkg = (ROOT / "scripts/package-zip.sh").read_text() if (ROOT / "scripts/package-zip.sh").exists() else ""
+if "PatronHubDevs-QR-Studio-v${VN}-build${VC}.zip" not in pkg: err("scripts/package-zip.sh must name archives PatronHubDevs-QR-Studio-v<versionName>-build<versionCode>.zip")
+
+# 7e. QR Shield
+SH = "domain/src/main/kotlin/com/patronhubdevs/qrstudio/domain/shield/"
+prod = {p: d for p, d in info.items() if d["sset"] in ("main", "online", "offline") or d["mod"] == "backend"}
+for p, d in prod.items():
+    code = STRIP.sub(" ", d["text"])
+    if re.search(r"TrustManager|HostnameVerifier|setSSLSocketFactory|setDefaultSSLSocketFactory|X509Certificate|SSLContext\.getInstance|trustAll|allowAllHostnames", code): err(f"{p.relative_to(ROOT)}: custom TLS trust or host-name handling is not allowed (platform defaults only)")
+    if d["mod"] != "backend" and re.search(r"\bandroid\.util\.Log\b|\bLog\.[diwev]\(|\bprintln\(", code) and "/shield/" in p.as_posix(): err(f"{p.relative_to(ROOT)}: shield code must not log")
+    if re.search(r"checkurl|check_url", STRIP.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", d["text"]), re.I): err(f"{p.relative_to(ROOT)}: PhishTank's per-URL API would send scanned addresses; only the downloadable list is used")
+for p in list(ROOT.rglob("*.kt")) + list(ROOT.rglob("*.xml")) + list(ROOT.rglob("*.properties")) + list(ROOT.rglob("*.kts")):
+    rel = p.relative_to(ROOT).as_posix()
+    if any(x in rel for x in ("/test", "androidTest", "testOnline", ".tools", ".build-pure", "verification-logs")) or rel.endswith("check-sources.py"): continue
+    if re.search(r"AIza[0-9A-Za-z_\-]{20,}", p.read_text(errors="ignore")): err(f"{rel}: looks like an embedded Google API key")
+ds = (ROOT / "data/src/main/kotlin/com/patronhubdevs/qrstudio/data/settings/DataStoreShieldSettingsRepository.kt").read_text()
+for field in ("proxyToken", "webRiskApiKey", "phishTankAppKey"):
+    if f'CredentialCodec.encode(n.{field}, "{field}", protector)' not in ds or f'CredentialCodec.decode(this[' not in ds: err(f"shield credential {field} must be stored only through CredentialCodec")
+if re.search(r"p\[K\.(PROXY_TOKEN|WR_KEY|PT_KEY)\]\s*=\s*n\.", ds): err("a shield credential is written without encryption")
+ss = (ROOT / SH / "ShieldSettings.kt").read_text()
+for must in ("val onlineChecksEnabled: Boolean = false", "val disclosureAcknowledged: Boolean = false", "val autoCheckAfterScan: Boolean = false", "val webRiskMode: WebRiskMode = WebRiskMode.OFF",
+             "val phishTankFeedEnabled: Boolean = false", "val allowOverrideDangerous: Boolean = false", "val onlineAllowed: Boolean get() = onlineChecksEnabled && disclosureAcknowledged"):
+    if must not in ss: err(f"ShieldSettings lost a privacy default or the consent rule: {must}")
+if "e.requiresNetwork && !o.onlineAllowed" not in (ROOT / SH / "SecurityScanUseCase.kt").read_text(): err("SecurityScanUseCase must skip online engines unless the user allowed them")
+off_m = (ROOT / "app/src/offline/kotlin/com/patronhubdevs/qrstudio/reputation/ShieldModule.kt").read_text(); on_mod = (ROOT / "app/src/online/kotlin/com/patronhubdevs/qrstudio/reputation/ShieldModule.kt").read_text()
+if "ONLINE_AVAILABLE = false" not in off_m or "= null" not in off_m or "HttpsTransport" in off_m: err("offline ShieldModule must have no transport")
+if "ONLINE_AVAILABLE = true" not in on_mod: err("online ShieldModule changed unexpectedly")
+impls = [p.name for p, d in info.items() if re.search(r"class\s+\w+\s*(\([^)]*\))?\s*:\s*HttpTransport\b", STRIP.sub(" ", d["text"])) and d["sset"] in ("main", "online", "offline")]
+if impls != ["HttpsTransport.kt"]: err(f"the only HttpTransport implementation in production code must be HttpsTransport, found {impls}")
+if "include(\":backend" in (ROOT / "settings.gradle.kts").read_text() or "backend" in (ROOT / "settings.gradle.kts").read_text(): err("the reference backend must not be part of the app's Gradle build")
+nav_s = (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/ui/nav/AppNavigation.kt").read_text()
+if "SHIELD(" not in nav_s or "ShieldRoute(" not in nav_s or "LocalShieldBridge provides" not in nav_s: err("QR Shield must be a navigation tab with the bridge provided")
+if "LinkOpenPolicy.gate(" not in sb or "assessment = shieldAssessment" not in sb: err("PayloadSheet must gate links and pass the assessment to the open flow")
+if "UrlHeuristicAnalyzer" not in (ROOT / "app/src/main/kotlin/com/patronhubdevs/qrstudio/AppContainer.kt").read_text(): err("AppContainer lost the shield engines")
 
 # 8. every test class is discoverable (name ends with Test) and every main module has tests
 for m in ("domain", "qr", "app"):

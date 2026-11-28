@@ -1,0 +1,6 @@
+dl.google.com           DNS FAILS
+maven.google.com        DNS FAILS
+repo.maven.apache.org   DNS FAILS
+plugins.gradle.org      DNS FAILS
+services.gradle.org     DNS FAILS
+github.com              resolves

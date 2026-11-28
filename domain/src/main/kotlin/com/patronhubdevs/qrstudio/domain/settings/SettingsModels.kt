@@ -14,8 +14,6 @@ data class AppSettings(
     val vibrateOnScan: Boolean = true,
     val defaultScanMode: ScanMode = ScanMode.SINGLE,
     val defaultErrorCorrection: ErrorCorrectionLevel = ErrorCorrectionLevel.M,
-    /** Only used by the `online` build flavor's optional reputation check. */
-    val reputationApiKey: String = "",
 )
 
 interface SettingsRepository {

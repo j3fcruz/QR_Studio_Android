@@ -15,3 +15,15 @@ None of this is a substitute for a real resolve/build.
 | 7 | `com.google.mlkit:barcode-scanning:17.3.0` is a coordinate in current use | proandroiddev tutorial snippet | low-medium (secondary) |
 
 Everything else in `gradle/libs.versions.toml` (Room, DataStore, KSP, serialization, coroutines, lifecycle, navigation, activity, core-ktx, test libraries) remains UNVERIFIED.
+
+# QR Shield research notes (web lookups made 2026-11-17)
+
+| # | Claim established | Source | Confidence |
+|---|---|---|---|
+| 8 | Web Risk Lookup API: `GET https://webrisk.googleapis.com/v1/uris:search?threatTypes=MALWARE&threatTypes=SOCIAL_ENGINEERING&threatTypes=UNWANTED_SOFTWARE&uri=<url-encoded>`; one URL per request; the URL need not be canonicalised; `{}` means "on no requested list"; a match returns `{"threat":{"threatTypes":[...],"expireTime":"..."}}`; `expireTime` is the cache limit: clients must not cache the match past it | cloud.google.com/web-risk/docs/lookup-api and the REST reference | high (official) |
+| 9 | Google APIs accept the key as `key=` query parameter or in an `X-Goog-Api-Key` header; QR Shield uses the header so the key never appears in a URL | third-party API wrapper documentation that states Google's behaviour (wiki page for a Web Risk client) | medium |
+| 10 | Web Risk pricing/quotas: not verified here. QR Shield enforces its own configurable client-side quota and treats HTTP 429/403 as "unavailable" | n/a | n/a |
+| 11 | PhishTank is operated by Cisco Talos; downloadable database `https://data.phishtank.com/data/online-valid.csv(.gz|.bz2)` (JSON/XML also offered); with a registered app key the path is `/data/<app key>/online-valid.csv.gz`; files refresh hourly; without a key only a few downloads per day are allowed; a descriptive User-Agent (`phishtank/<name>`) is required; over-limit requests get HTTP 509; unlimited HEAD requests for the ETag with a key | phishtank.com developer information and API information pages (several mirrors/subdomains returned by search) | high on content, medium on which hostname is canonical |
+| 12 | PhishTank CSV columns: `phish_id,url,phish_detail_url,submission_time,verified,verification_time,online,target` | same pages | high |
+| 13 | PhishTank's own advice: if you do many lookups, download the database and look up locally. QR Shield therefore does NOT use the per-URL `checkurl` API (it would transmit every scanned URL) | same pages | high |
+| 14 | Whether PhishTank currently issues NEW application keys, and the exact terms of use/attribution requirements, were NOT verified. The app credits PhishTank in the UI and notices; the user must check the terms before shipping | n/a | unverified |

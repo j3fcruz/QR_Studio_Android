@@ -1,7 +1,6 @@
 package com.patronhubdevs.qrstudio.feature.common
 
 import com.patronhubdevs.qrstudio.domain.payload.QrPayload
-import com.patronhubdevs.qrstudio.domain.security.RiskLevel
 import com.patronhubdevs.qrstudio.domain.security.UrlInspection
 
 enum class ActionKind { OPEN_LINK, DIAL, SMS, EMAIL, MAP, ADD_CONTACT, ADD_EVENT, WIFI_SETTINGS }
@@ -22,7 +21,4 @@ object PayloadActions {
         is QrPayload.Wifi -> PayloadAction(ActionKind.WIFI_SETTINGS, "Wi-Fi settings")
         else -> null
     }
-
-    /** Anything the heuristics flagged needs an explicit extra confirmation before a link is opened. */
-    fun needsConfirmation(inspection: UrlInspection?): Boolean = inspection != null && inspection.risk != RiskLevel.NO_HEURISTIC_FLAGS
 }

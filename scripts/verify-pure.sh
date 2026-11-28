@@ -34,7 +34,7 @@ echo "== minijunit shim"
 javac -nowarn -d "$OUT/shim" $(find "$ROOT/scripts/minijunit" -name '*.java')
 
 echo "== :domain (all packages; kotlinx-coroutines-core comes from the Kotlin compiler distribution)"
-"$KC" -jvm-target 17 -nowarn -cp "$CO" -d "$OUT/domain" $(find "$ROOT/domain/src/main/kotlin/$K/domain/"{payload,security,scan,export,library,settings} -name '*.kt') 2>&1 | grep -v 'unable to find\|^$' || true
+"$KC" -jvm-target 17 -nowarn -cp "$CO" -d "$OUT/domain" $(find "$ROOT/domain/src/main/kotlin/$K/domain/"{payload,security,scan,export,library,settings,crypto,privacy,about,shield} -name '*.kt') 2>&1 | grep -v 'unable to find\|^$' || true
 echo "== :domain tests"
 "$KC" -jvm-target 17 -nowarn -cp "$OUT/domain:$OUT/shim:$CO" -d "$OUT/domain-test" $(find "$ROOT/domain/src/test" -name '*.kt') 2>&1 | grep -v 'unable to find\|^$' || true
 DOMAIN_TESTS=$(cd "$OUT/domain-test" && find . -name '*Test.class' | sed 's|^\./||; s|\.class$||; s|/|.|g' | sort)
@@ -53,7 +53,7 @@ fi
 # androidx.lifecycle.ViewModel and kotlinx-coroutines-test are replaced by scripts/stubs (documented in docs/VERIFICATION_REPORT.md).
 # Compose UI, CameraX, ML Kit, MediaStore and Room code cannot be compiled without Gradle + the Android SDK and are NOT covered here.
 APP="$ROOT/app/src/main/kotlin/$K"
-APP_PURE="$APP/feature/scan/ScanViewModel.kt $APP/feature/scan/CameraPermission.kt $APP/feature/create/CreateViewModel.kt $APP/feature/library/LibraryViewModel.kt $APP/feature/settings/SettingsViewModel.kt $APP/feature/common/PayloadActionsLogic.kt $APP/export/QrExporter.kt $APP/ui/nav/NavRoutes.kt"
+APP_PURE="$APP/feature/scan/ScanViewModel.kt $APP/feature/scan/CameraPermission.kt $APP/feature/create/CreateViewModel.kt $APP/feature/library/LibraryViewModel.kt $APP/feature/settings/SettingsViewModel.kt $APP/feature/common/PayloadActionsLogic.kt $APP/feature/common/LinkOpenPolicy.kt $APP/feature/common/ShieldBridge.kt $APP/feature/shield/ShieldHandoff.kt $APP/feature/shield/QRShieldViewModel.kt $APP/export/QrExporter.kt $APP/ui/nav/NavRoutes.kt"
 mkdir -p "$OUT/app" "$OUT/app-test"
 echo "== :app (Android-free subset)"
 "$KC" -jvm-target 17 -nowarn -cp "$OUT/domain:$OUT/qr:$ZX:$CO" -d "$OUT/app" $APP_PURE $(find "$ROOT/scripts/stubs" -name '*.kt') 2>&1 | grep -v 'unable to find\|^$' || true
@@ -61,3 +61,22 @@ echo "== :app tests"
 "$KC" -jvm-target 17 -nowarn -cp "$OUT/app:$OUT/domain:$OUT/qr:$ZX:$OUT/shim:$CO" -d "$OUT/app-test" $(find "$ROOT/app/src/test" -name '*.kt') 2>&1 | grep -v 'unable to find\|^$' || true
 APP_TESTS=$(cd "$OUT/app-test" && find . -name '*Test.class' | sed 's|^\./||; s|\.class$||; s|/|.|g' | sort)
 java -cp "$OUT/shim:$OUT/app:$OUT/domain:$OUT/qr:$OUT/app-test:$ZX:$STD:$CO" MiniRunner $APP_TESTS
+
+# --- online-flavor HTTPS transport (JDK only, no Android types) against real local sockets ------------------------------------------------
+ONL="$ROOT/app/src/online/kotlin/$K/reputation"
+mkdir -p "$OUT/online" "$OUT/online-test"
+echo "== online flavor: HttpsTransport"
+"$KC" -jvm-target 17 -nowarn -cp "$OUT/domain:$CO" -d "$OUT/online" "$ONL/HttpsTransport.kt" 2>&1 | grep -v 'unable to find\|^$' || true
+echo "== online flavor tests (real sockets, self-signed TLS server)"
+"$KC" -jvm-target 17 -nowarn -cp "$OUT/online:$OUT/domain:$OUT/shim:$CO" -d "$OUT/online-test" $(find "$ROOT/app/src/testOnline" -name '*.kt') 2>&1 | grep -v 'unable to find\|^$' || true
+ONL_TESTS=$(cd "$OUT/online-test" && find . -name '*Test.class' | sed 's|^\./||; s|\.class$||; s|/|.|g' | sort)
+java -cp "$OUT/shim:$OUT/online:$OUT/domain:$OUT/online-test:$STD:$CO" MiniRunner $ONL_TESTS
+
+# --- reference backend (standalone, JDK only) -----------------------------------------------------------------------------------------------
+mkdir -p "$OUT/backend" "$OUT/backend-test"
+echo "== backend: webrisk-proxy"
+"$KC" -jvm-target 17 -nowarn -d "$OUT/backend" $(find "$ROOT/backend/webrisk-proxy/src/main" -name '*.kt') 2>&1 | grep -v 'unable to find\|^$' || true
+echo "== backend tests (mock upstream on local sockets)"
+"$KC" -jvm-target 17 -nowarn -cp "$OUT/backend:$OUT/shim" -d "$OUT/backend-test" $(find "$ROOT/backend/webrisk-proxy/src/test" -name '*.kt') 2>&1 | grep -v 'unable to find\|^$' || true
+BE_TESTS=$(cd "$OUT/backend-test" && find . -name '*Test.class' | sed 's|^\./||; s|\.class$||; s|/|.|g' | sort)
+java -cp "$OUT/shim:$OUT/backend:$OUT/backend-test:$STD" MiniRunner $BE_TESTS

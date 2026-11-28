@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -36,10 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.patronhubdevs.qrstudio.BuildConfig
+import com.patronhubdevs.qrstudio.domain.crypto.BackupCrypto
 import com.patronhubdevs.qrstudio.domain.export.FileNames
 import com.patronhubdevs.qrstudio.domain.library.RestoreMode
 import com.patronhubdevs.qrstudio.domain.payload.ErrorCorrectionLevel
@@ -54,28 +57,36 @@ class SettingsActions(
     val onVibrate: (Boolean) -> Unit,
     val onScanMode: (ScanMode) -> Unit,
     val onErrorCorrection: (ErrorCorrectionLevel) -> Unit,
-    val onApiKey: (String) -> Unit,
-    val onExport: () -> Unit,
+    /** Called with the chosen password, or null when the user explicitly chose an UNENCRYPTED export. */
+    val onPrepareExport: (CharArray?) -> Unit,
     val onRestore: () -> Unit,
     val onClearHistory: (Boolean) -> Unit,
-    val onRestoreMode: (RestoreMode) -> Unit,
+    val onRestoreMode: (RestoreMode, CharArray?) -> Unit,
     val onCancelRestore: () -> Unit,
+    val onOpenAbout: () -> Unit = {},
 )
 
 @Composable
-fun SettingsRoute(vm: SettingsViewModel, onlineAvailable: Boolean) {
+fun SettingsRoute(vm: SettingsViewModel, onlineAvailable: Boolean, onOpenAbout: () -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); vm.consumeMessage() } }
     // Storage Access Framework: the user picks the file, so no storage permission is needed.
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) vm.exportBackup(uri.toString()) }
+    val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) vm.exportBackup(uri.toString()) else vm.cancelExport() }
+    val exportEncryptedLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> if (uri != null) vm.exportBackup(uri.toString()) else vm.cancelExport() }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.chooseRestoreFile(uri.toString()) }
     val actions = remember(vm) {
         SettingsActions(
-            vm::setTheme, vm::setDynamicColor, vm::setAutoSaveScans, vm::setVibrate, vm::setDefaultScanMode, vm::setDefaultErrorCorrection, vm::setApiKey,
-            onExport = { exportLauncher.launch(FileNames.withTimestamp("qrstudio-backup", System.currentTimeMillis(), "json")) },
-            onRestore = { restoreLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
-            onClearHistory = vm::clearScanHistory, onRestoreMode = vm::restore, onCancelRestore = vm::cancelRestore,
+            vm::setTheme, vm::setDynamicColor, vm::setAutoSaveScans, vm::setVibrate, vm::setDefaultScanMode, vm::setDefaultErrorCorrection,
+            onPrepareExport = { password ->
+                vm.prepareExport(password)
+                val now = System.currentTimeMillis()
+                if (password != null) exportEncryptedLauncher.launch(FileNames.withTimestamp("qrstudio-backup", now, "qsbak"))
+                else exportJsonLauncher.launch(FileNames.withTimestamp("qrstudio-backup", now, "json"))
+            },
+            onRestore = { restoreLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*")) },
+            onClearHistory = vm::clearScanHistory, onRestoreMode = { mode, pw -> vm.restore(mode, pw) }, onCancelRestore = vm::cancelRestore,
+            onOpenAbout = onOpenAbout,
         )
     }
     androidx.compose.foundation.layout.Box {
@@ -90,6 +101,8 @@ fun SettingsContent(state: SettingsUiState, onlineAvailable: Boolean, actions: S
     var licenses by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmReplace by remember { mutableStateOf(false) }
+    var exportDialog by remember { mutableStateOf(false) }
+    var restorePassword by remember { mutableStateOf("") }
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp).testTag("settings_content"), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
 
@@ -103,7 +116,7 @@ fun SettingsContent(state: SettingsUiState, onlineAvailable: Boolean, actions: S
 
         SectionCard {
             Text("Scanning", style = MaterialTheme.typography.titleMedium)
-            SwitchRow("Save scans to library", "Every scan is recorded on this device. Turn off to keep scans only when you tap Save.", s.autoSaveScans, actions.onAutoSave, "autosave")
+            SwitchRow("Save ordinary scans to library", "Ordinary scans are recorded on this device. Sensitive ones (Wi-Fi passwords, one-time-password codes, payment requests, links with tokens) are never saved unless you tap Save securely, and are then stored encrypted.", s.autoSaveScans, actions.onAutoSave, "autosave")
             SwitchRow("Vibrate on scan", null, s.vibrateOnScan, actions.onVibrate, "vibrate")
             Text("Start in", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -127,20 +140,14 @@ fun SettingsContent(state: SettingsUiState, onlineAvailable: Boolean, actions: S
                 else "No account, no ads, no analytics. This build contains no network permission at all, so nothing can leave your device.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            if (onlineAvailable) {
-                OutlinedTextField(
-                    value = s.reputationApiKey, onValueChange = actions.onApiKey, label = { Text("Safe Browsing API key (optional)") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(), supportingText = { Text("Stored in this app's private storage, unencrypted. Only used for checks you start.") },
-                    modifier = Modifier.fillMaxWidth().testTag("api_key"),
-                )
-            }
+            if (onlineAvailable) Text("Online link checks, their keys and the threat list are configured in the Shield tab, under Security settings.", style = MaterialTheme.typography.bodySmall)
         }
 
         SectionCard {
             Text("Data", style = MaterialTheme.typography.titleMedium)
-            Text("Backups are plain JSON files containing everything in your library, including scanned content such as Wi-Fi passwords. Keep them private.", style = MaterialTheme.typography.bodySmall)
+            Text("Encrypted backups (recommended) use a password you choose (AES-256-GCM): without it nobody can open the file, including us. An unencrypted backup is NOT protected and leaves sensitive items out.", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = actions.onExport, enabled = !state.busy, modifier = Modifier.testTag("backup_export")) { Text("Export backup") }
+                OutlinedButton(onClick = { exportDialog = true }, enabled = !state.busy, modifier = Modifier.testTag("backup_export")) { Text("Export backup") }
                 OutlinedButton(onClick = actions.onRestore, enabled = !state.busy, modifier = Modifier.testTag("backup_restore")) { Text("Restore backup") }
                 OutlinedButton(onClick = { confirmClear = true }, enabled = !state.busy, modifier = Modifier.testTag("clear_history")) { Text("Clear scan history") }
             }
@@ -149,19 +156,37 @@ fun SettingsContent(state: SettingsUiState, onlineAvailable: Boolean, actions: S
         SectionCard {
             Text("About", style = MaterialTheme.typography.titleMedium)
             Text("PatronHubDevs QR Studio ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = actions.onOpenAbout, modifier = Modifier.testTag("open_about")) { Text("About QR Studio") }
             TextButton(onClick = { licenses = true }) { Text("Open-source licences") }
         }
     }
 
     if (state.pendingRestore != null) {
         AlertDialog(
-            onDismissRequest = actions.onCancelRestore, title = { Text("Restore backup") },
-            text = { Text("Merge adds items that are not already here and never overwrites existing ones. Replace deletes everything currently in your library first.") },
-            confirmButton = { TextButton(onClick = { actions.onRestoreMode(RestoreMode.MERGE) }, modifier = Modifier.testTag("restore_merge")) { Text("Merge") } },
+            onDismissRequest = { restorePassword = ""; actions.onCancelRestore() }, title = { Text("Restore backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Merge adds items that are not already here and never overwrites existing ones. Replace deletes everything currently in your library first. The file is checked completely before anything changes.")
+                    if (state.pendingRestoreEncrypted) {
+                        Text("This backup is password-protected.")
+                        OutlinedTextField(
+                            value = restorePassword, onValueChange = { restorePassword = it }, label = { Text("Backup password") }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth().testTag("restore_password"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { val pw = restorePassword.takeIf { state.pendingRestoreEncrypted }?.toCharArray(); restorePassword = ""; actions.onRestoreMode(RestoreMode.MERGE, pw) },
+                    enabled = !state.pendingRestoreEncrypted || restorePassword.isNotEmpty(), modifier = Modifier.testTag("restore_merge"),
+                ) { Text("Merge") }
+            },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { confirmReplace = true }) { Text("Replace…") }
-                    TextButton(onClick = actions.onCancelRestore) { Text("Cancel") }
+                    TextButton(onClick = { confirmReplace = true }, enabled = !state.pendingRestoreEncrypted || restorePassword.isNotEmpty()) { Text("Replace…") }
+                    TextButton(onClick = { restorePassword = ""; actions.onCancelRestore() }) { Text("Cancel") }
                 }
             },
         )
@@ -169,7 +194,13 @@ fun SettingsContent(state: SettingsUiState, onlineAvailable: Boolean, actions: S
     if (confirmReplace) {
         AlertDialog(
             onDismissRequest = { confirmReplace = false }, title = { Text("Replace your whole library?") }, text = { Text("Everything currently stored is deleted and replaced by the backup. This cannot be undone.") },
-            confirmButton = { TextButton(onClick = { confirmReplace = false; actions.onRestoreMode(RestoreMode.REPLACE) }) { Text("Replace") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReplace = false
+                    val pw = restorePassword.takeIf { state.pendingRestoreEncrypted }?.toCharArray(); restorePassword = ""
+                    actions.onRestoreMode(RestoreMode.REPLACE, pw)
+                }) { Text("Replace") }
+            },
             dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
         )
     }
@@ -180,6 +211,11 @@ fun SettingsContent(state: SettingsUiState, onlineAvailable: Boolean, actions: S
             dismissButton = { Row { TextButton(onClick = { confirmClear = false; actions.onClearHistory(false) }) { Text("Delete all") }; TextButton(onClick = { confirmClear = false }) { Text("Cancel") } } },
         )
     }
+    if (exportDialog) ExportBackupDialog(
+        onEncrypted = { pw -> exportDialog = false; actions.onPrepareExport(pw) },
+        onUnencrypted = { exportDialog = false; actions.onPrepareExport(null) },
+        onDismiss = { exportDialog = false },
+    )
     if (licenses) {
         AlertDialog(
             onDismissRequest = { licenses = false }, title = { Text("Open-source licences") },
@@ -208,4 +244,40 @@ private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChan
         }
         Switch(checked = checked, onCheckedChange = null)
     }
+}
+
+@Composable
+private fun ExportBackupDialog(onEncrypted: (CharArray) -> Unit, onUnencrypted: () -> Unit, onDismiss: () -> Unit) {
+    var pw by remember { mutableStateOf("") }
+    var pw2 by remember { mutableStateOf("") }
+    val problem = if (pw.isEmpty()) null else BackupCrypto.passwordProblem(pw.toCharArray())
+    val mismatch = pw2.isNotEmpty() && pw != pw2
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text("Export backup") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Protect the backup with a password (AES-256-GCM, key derived with PBKDF2-SHA256). If you forget it, nobody can recover the file.")
+                OutlinedTextField(
+                    pw, { pw = it }, label = { Text("Password (at least ${BackupCrypto.MIN_PASSWORD_LENGTH} characters)") }, singleLine = true, isError = problem != null,
+                    supportingText = problem?.let { { Text(it) } }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth().testTag("export_password"),
+                )
+                OutlinedTextField(
+                    pw2, { pw2 = it }, label = { Text("Repeat password") }, singleLine = true, isError = mismatch,
+                    supportingText = if (mismatch) ({ Text("The passwords do not match.") }) else null, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().testTag("export_password_repeat"),
+                )
+                Text("Without a password the file is NOT protected and sensitive items are left out.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onEncrypted(pw.toCharArray()) }, enabled = pw.isNotEmpty() && problem == null && pw == pw2, modifier = Modifier.testTag("export_encrypted")) { Text("Export encrypted") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onUnencrypted, modifier = Modifier.testTag("export_unencrypted")) { Text("Export WITHOUT encryption") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }

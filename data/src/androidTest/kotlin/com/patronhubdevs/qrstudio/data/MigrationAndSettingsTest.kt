@@ -39,7 +39,7 @@ class MigrationAndSettingsTest {
 
     @Test fun settingsDefaultsAreOfflineFirstAndPrivate() = runBlocking {
         val s = repo("defaults").settings.first()
-        assertEquals(AppSettings(), s); assertEquals("", s.reputationApiKey); assertEquals(ThemeMode.SYSTEM, s.theme)
+        assertEquals(AppSettings(), s); assertEquals(ThemeMode.SYSTEM, s.theme)
     }
 
     @Test fun settingsPersistAndUpdateAtomically() = runBlocking {

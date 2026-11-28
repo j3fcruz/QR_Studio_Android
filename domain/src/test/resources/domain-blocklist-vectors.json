@@ -1,0 +1,103 @@
+{
+ "hashes": {
+  "example.com": "a379a6f6eeafb9a5",
+  "a.b.example.com": "532e2dc4fbd25f97",
+  "xn--bcher-kva.de": "dfb7cbaef73d9812",
+  "evil-phish.example": "3a614f8969dd661d",
+  "x_y.example.org": "dae693fcd0783c6a"
+ },
+ "normalize": [
+  [
+   "Example.COM.",
+   "example.com"
+  ],
+  [
+   "https://User:pw@Sub.Example.com:8443/a?b#c",
+   "sub.example.com"
+  ],
+  [
+   "http://example.com./",
+   "example.com"
+  ],
+  [
+   "bücher.de",
+   "xn--bcher-kva.de"
+  ],
+  [
+   "BÜCHER.de.",
+   "xn--bcher-kva.de"
+  ],
+  [
+   "a_b.example.com",
+   "a_b.example.com"
+  ],
+  [
+   "  spaced.example.com  ",
+   "spaced.example.com"
+  ],
+  [
+   "1.2.3.4",
+   null
+  ],
+  [
+   "http://10.0.0.1/x",
+   null
+  ],
+  [
+   "[::1]",
+   null
+  ],
+  [
+   "http://[2001:db8::1]/",
+   null
+  ],
+  [
+   "localhost",
+   null
+  ],
+  [
+   "com",
+   null
+  ],
+  [
+   "a..b.com",
+   null
+  ],
+  [
+   "-a.com",
+   null
+  ],
+  [
+   "a-.com",
+   null
+  ],
+  [
+   "exa mple.com",
+   null
+  ],
+  [
+   "example.com:80",
+   null
+  ],
+  [
+   "example.123",
+   null
+  ],
+  [
+   "",
+   null
+  ],
+  [
+   ".",
+   null
+  ],
+  [
+   "http://",
+   null
+  ],
+  [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.com",
+   null
+  ]
+ ]
+}

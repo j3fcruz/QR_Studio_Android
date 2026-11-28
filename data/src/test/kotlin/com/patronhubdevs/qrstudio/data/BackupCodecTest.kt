@@ -74,4 +74,20 @@ class BackupCodecTest {
         assertEquals("%a\\_b%", RoomLibraryRepository.likePattern(" a_b "))
         assertEquals("%a\\\\b%", RoomLibraryRepository.likePattern("a\\b"))
     }
+
+    @Test fun sensitiveFlag_roundTrips_andOldBackupsWithoutItDefaultToFalseForOrdinaryContent() {
+        val snap = BackupSnapshot(emptyList(), listOf(item("a", content = "otpauth://totp/x?secret=ABC").copy(sensitive = true), item("b")))
+        val back = ok(BackupCodec.encode(snap, 1L))
+        assertTrue(back.items.first { it.id == "a" }.sensitive); assertTrue(!back.items.first { it.id == "b" }.sensitive)
+        val old = ok("""{"format":"patronhubdevs-qrstudio-backup","version":1,"exportedAt":1,"items":[{"id":"x","kind":"SCANNED","content":"https://example.com","createdAt":1,"updatedAt":1}]}""")
+        assertTrue(!old.items.single().sensitive)
+    }
+
+    @Test fun aFileThatClaimsNotSensitive_isReclassifiedFromItsContent() {
+        val s = ok("""{"format":"patronhubdevs-qrstudio-backup","version":1,"exportedAt":1,"items":[
+            {"id":"a","kind":"SCANNED","content":"otpauth://totp/x?secret=ABC","createdAt":1,"updatedAt":1,"sensitive":false},
+            {"id":"b","kind":"SCANNED","content":"WIFI:T:WPA;S:N;P:12345678;;","createdAt":1,"updatedAt":1},
+            {"id":"c","kind":"SCANNED","content":"https://example.com","createdAt":1,"updatedAt":1}]}""")
+        assertEquals(listOf(true, true, false), s.items.map { it.sensitive })
+    }
 }

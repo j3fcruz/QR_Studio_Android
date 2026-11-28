@@ -60,10 +60,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.patronhubdevs.qrstudio.domain.payload.PayloadFactory
+import com.patronhubdevs.qrstudio.domain.privacy.SensitivityClassifier
 import com.patronhubdevs.qrstudio.domain.scan.ScanMode
 import com.patronhubdevs.qrstudio.domain.security.ReputationProvider
-import com.patronhubdevs.qrstudio.domain.settings.SettingsRepository
 import com.patronhubdevs.qrstudio.feature.common.PayloadSheetContent
 import com.patronhubdevs.qrstudio.feature.common.rememberReputationController
 import com.patronhubdevs.qrstudio.ui.components.PermissionState
@@ -73,12 +72,12 @@ private fun hasCameraPermission(context: android.content.Context) =
     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-fun ScanRoute(vm: ScanViewModel, reputationProvider: ReputationProvider, settings: SettingsRepository, onCreateFromItem: (String) -> Unit) {
+fun ScanRoute(vm: ScanViewModel, reputationProvider: ReputationProvider, onCreateFromItem: (String) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val snackbar = remember { SnackbarHostState() }
-    val reputation = rememberReputationController(reputationProvider, settings)
+    val reputation = rememberReputationController(reputationProvider)
 
     // The CAMERA permission is requested only after the user taps the button below, never on launch.
     var granted by remember { mutableStateOf(hasCameraPermission(context)) }
@@ -108,7 +107,7 @@ fun ScanRoute(vm: ScanViewModel, reputationProvider: ReputationProvider, setting
                 if (state.mode == ScanMode.CONTINUOUS && state.recent.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("recent_scans")) {
                         items(state.recent) { r ->
-                            AssistChip(onClick = { vm.open(r) }, label = { Text(PayloadFactory.defaultTitle(r.payload), maxLines = 1) })
+                            AssistChip(onClick = { vm.open(r) }, label = { Text(SensitivityClassifier.safeTitle(r.code.raw, r.payload), maxLines = 1) })
                         }
                     }
                 }
@@ -158,10 +157,12 @@ fun ScanRoute(vm: ScanViewModel, reputationProvider: ReputationProvider, setting
             PayloadSheetContent(
                 payload = r.payload, raw = r.code.raw, formatLabel = r.code.format.label, reputation = reputation,
                 modifier = Modifier.testTag("scan_result_sheet"),
+                sensitive = r.sensitive,
+                sensitiveNote = if (!r.sensitive) null else if (r.itemId == null) "This looks like ${r.sensitivity.describe()}. It has NOT been saved. You can save it encrypted on this device." else "Saved encrypted on this device (Android Keystore). It stays hidden unless you choose to show it.",
                 extraActions = {
-                    if (r.itemId == null) OutlinedButton(onClick = { vm.save(r) }, modifier = Modifier.testTag("action_save")) { Text("Save") }
+                    if (r.itemId == null) OutlinedButton(onClick = { vm.save(r) }, modifier = Modifier.testTag("action_save")) { Text(if (r.sensitive) "Save securely" else "Save") }
                     else {
-                        OutlinedButton(onClick = {}, enabled = false) { Text("Saved to library") }
+                        OutlinedButton(onClick = {}, enabled = false) { Text(if (r.sensitive) "Saved (encrypted)" else "Saved to library") }
                         OutlinedButton(onClick = { vm.dismissResult(); onCreateFromItem(r.itemId) }) { Text("Create QR from this") }
                     }
                     OutlinedButton(onClick = vm::dismissResult, modifier = Modifier.testTag("action_scan_again")) { Text("Scan again") }
